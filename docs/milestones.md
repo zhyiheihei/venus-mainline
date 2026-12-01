@@ -440,3 +440,42 @@ zram zstd）+ 本版的内存与回收调优。
   （exit 11），profile 已切但激活步骤失败；同一份闭包手动
   `switch-to-configuration switch` 返回 0，再跑一次 colmena 就 `Activation successful`。
   属两次激活重叠，不是配置错误。
+
+## M8（2026-12-01 19:32）：内核打开 v4/v6 策略路由
+
+**症状**：12-01 15:19 fleet 部署（`colmena apply`，用户态改动 + 版本头 27.05pre）后 venus 断网
+2h39m：`frp-frpc-tencent-cn`/`-zcc` 各重启 355/356 次、`podman-pterodactyl-wings` 290 次、
+`panel` 卡在 `Waiting for database connection`。
+
+**根因**：`kernel-config` 里 `# CONFIG_IP_ADVANCED_ROUTER is not set`，设备上 `ip rule` 直接返回
+`Operation not supported`。`systemd-networkd` 给每个 wgmesh peer 建的 `0/0`（本应进表
+10113–10134）因此全部落进 `main`，把 `default via 192.168.0.1 dev wlan0` 挤到最后：
+
+- 互联网流量走 `default dev wgmeshNNN` 进没建链的隧道 → 全黑洞；
+- WireGuard 发往 peer 公网端点的握手回包也被同一条默认路由吸进隧道，握手永远完不成，
+  表现为 `latest handshake 2h39m ago`、`transfer` 只涨发送不涨接收。
+
+同网段对比：chromebox/greencloud/opi5p 的 `main` 都只有 1 条 `default`，wgmesh 的 `0/0` 全在
+`table 101xx`；venus 是唯一把 10 条 `default dev wgmeshNNN` 摊在 `main` 里的主机。
+
+**改动**（唯一变量，commit `96243a3`）：`nixos/kernel-config`
+
+- `CONFIG_IP_ADVANCED_ROUTER=y`
+- `CONFIG_IP_MULTIPLE_TABLES=y`
+- `CONFIG_IPV6_MULTIPLE_TABLES=y`（wgmesh 同时建 `::/0`，同一条道理）
+
+与 nixpkgs common-config 的 `networking` 组对齐。
+
+| 项 | 值 |
+|---|---|
+| 旧闭包 / boot.img | `a6v2ws2f…` / `c2c2fd355d5ecc84a9cf706304d590ed` |
+| 新闭包 / boot.img | `dqizhvz317w37snai9a0af92gvp7xjwp-nixos-system-venus-27.05pre1131287.78cc855faf43` / `a68ebb02ca051690fd05667d4495e5f0` |
+| 内核 | `j3s54jh87y1si0s2ig288dkril64m3gd-linux-venus-7.2.6`（`System.map` 有 `fib_rules_register`/`fib_nl_newrule`） |
+| 槽写入 | `venus-boot-sync.log`：`writing boot_b … want a68ebb02…` → `boot_b verified` → `boot_a verified` → `boot partitions synced`；回滚镜像 `boot-replaced.img` |
+| 部署 | `colmena apply --no-substitute --on venus` 返回 exit 4，仅因 activation 里 `podman-pterodactyl-wings` 起不来（panel 尚未起，属旧故障）；profile 已切到 generation 54 |
+| 重启后 | `/run/booted-system` = 新闭包；`ip rule` 正常（0/32766/32767 三条）；`main` 只剩 `default via 192.168.0.1 dev wlan0`；`table 10130/10134` 有 wgmesh 默认路由；10 条 wgmesh 握手 1–29s；`www.baidu.com` 200；BGP 全部 `Established`；`systemctl --failed` 空 |
+
+**遗留**：`podman-pterodactyl-panel` 在开机竞态里 dependency 失败一次（requires database/redis，
+两者当时还在重启），手工 `systemctl start` 后 200、container 内 supervisord/cron 正常；wings 随后
+`fetching list of servers` 成功。Minecraft 实例（`34954677-…`）不会自动起，需要面板里手动 Start
+或另行处理。

@@ -20,22 +20,16 @@ in
   ];
 
   networking.modemmanager.enable = true;
+  systemd.services.ModemManager = {
+    wantedBy = [ "multi-user.target" ];
+    after = [ "venus-modem.service" ];
+    wants = [ "venus-modem.service" ];
+  };
 
   systemd.tmpfiles.rules = [
     "d /run/rmtfs 0700 root root -"
-    "d /var/lib/tqftpserv 0755 root root -"
+    "d /data/vendor/tmp/tqftpserv 0700 root root -"
   ];
-
-  systemd.services.qrtr-ns = {
-    description = "QIPCRTR name service";
-    wantedBy = [ "multi-user.target" ];
-    before = [ "ModemManager.service" ];
-    serviceConfig = {
-      ExecStart = "${pkgs.qrtr}/bin/qrtr-ns -f 1";
-      Restart = "always";
-      RestartSec = 5;
-    };
-  };
 
   systemd.services.venus-modem-fw = {
     description = "venus: expose remoteproc firmware to tqftpserv";
@@ -53,6 +47,11 @@ in
       for f in ${storeFirmware}/*; do
         ln -sfn "$f" "${runtimeFirmware}/$(basename "$f")"
       done
+      mkdir -p /run/modem-fw
+      ${pkgs.util-linux}/bin/mountpoint -q /run/modem-fw || \
+        ${pkgs.util-linux}/bin/mount -t vfat -o ro,utf8,nosuid,nodev \
+          /dev/disk/by-partlabel/modem_a /run/modem-fw
+      ln -sfn /run/modem-fw/image/modem_pr ${runtimeFirmware}/modem_pr
     '';
   };
 
@@ -86,6 +85,8 @@ in
       Restart = "always";
       RestartSec = 5;
       StateDirectory = "tqftpserv";
+      # tqftpserv 的只读路径扫 remoteproc firmware 的目录，写路径是硬编码 /data/vendor/tmp/tqftpserv
+      UMask = "0077";
     };
   };
 
@@ -96,12 +97,10 @@ in
       "venus-modem-fw.service"
       "rmtfs.service"
       "tqftpserv.service"
-      "qrtr-ns.service"
     ];
     wants = [
       "rmtfs.service"
       "tqftpserv.service"
-      "qrtr-ns.service"
     ];
     serviceConfig = {
       Type = "oneshot";

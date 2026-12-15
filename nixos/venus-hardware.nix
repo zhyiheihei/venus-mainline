@@ -8,7 +8,11 @@ let
   # 做存在性判断：没有本地 firmware 目录（例如只有 partial checkout）则退回 nixpkgs 的
   # linux-firmware，避免求值期报 "path .../nixos/firmware does not exist"。
   hasLocalFirmware = builtins.pathExists ./firmware;
-  venusFirmware = pkgs.runCommandLocal "venus-firmware" { } (
+  venusFirmware = pkgs.runCommandLocal "venus-firmware" {
+    # request_firmware_into_buf() 给的是固定缓冲区，内核只对普通 request_firmware() 走解压；
+    # remoteproc/IPA 的分段（modem.bXX、ipa_fws.bXX）都是 into_buf，必须留明文。
+    compressFirmware = false;
+  } (
     if hasLocalFirmware then ''
       mkdir -p $out/lib/firmware
       cp -r ${./firmware}/. $out/lib/firmware/

@@ -98,10 +98,6 @@ in
       enable = "network";
       enableConfinement = false;
     };
-    qrtr-ns = {
-      enable = "network";
-      enableConfinement = false;
-    };
     rmtfs = {
       enable = "network";
       enableConfinement = false;
@@ -112,12 +108,6 @@ in
     };
   };
 
-  systemd.services.qrtr-ns.serviceConfig.RestrictAddressFamilies = [
-    "AF_UNIX"
-    "AF_INET"
-    "AF_INET6"
-    "AF_QIPCRTR"
-  ];
   systemd.services.rmtfs.serviceConfig = {
     PrivateDevices = false;
     RestrictAddressFamilies = [

@@ -106,6 +106,10 @@ in
       enable = "network";
       enableConfinement = false;
     };
+    venus-modem-connect = {
+      enable = "network";
+      enableConfinement = false;
+    };
   };
 
   systemd.services.rmtfs.serviceConfig = {

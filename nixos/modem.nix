@@ -10,6 +10,59 @@ let
   tqftpserv = pkgs.tqftpserv.overrideAttrs (_: {
     postPatch = "";
   });
+  modemConnect = pkgs.writeShellScript "venus-modem-connect" ''
+    APN="''${VENUS_MODEM_APN:-3gnet}"
+    last_reset=$(date +%s)
+    while true; do
+      sleep 5
+      mmcli -L 2>/dev/null | grep -q 'Modem/' || continue
+      mid=$(mmcli -L 2>/dev/null | sed -n 's|.*/Modem/\([0-9][0-9]*\).*|\1|p' | head -n1)
+      [ -n "$mid" ] || continue
+      json=$(LC_ALL=C mmcli -m "$mid" --output-json 2>/dev/null) || continue
+      [ -n "$json" ] || continue
+      state=$(printf '%s' "$json" | jq -r '.modem.generic.state // empty')
+      reg=$(printf '%s' "$json" | jq -r '.modem["3gpp"]["registration-state"] // empty')
+      now=$(date +%s)
+      case "$state" in
+        disabled)
+          mmcli -m "$mid" --enable >/dev/null 2>&1 || true
+          ;;
+        enabled|searching)
+          if [ "$reg" = "home" ] || [ "$reg" = "roaming" ]; then
+            mmcli -m "$mid" --simple-connect="apn=$APN" >/dev/null 2>&1 || true
+          elif [ $((now - last_reset)) -gt 120 ]; then
+            last_reset=$now
+            mmcli -m "$mid" --disable >/dev/null 2>&1 || true
+            sleep 3
+            mmcli -m "$mid" --enable >/dev/null 2>&1 || true
+          fi
+          ;;
+        registered)
+          mmcli -m "$mid" --simple-connect="apn=$APN" >/dev/null 2>&1 || true
+          ;;
+        connected)
+          bearer=$(printf '%s' "$json" | jq -r '.modem.generic.bearers[0] // empty')
+          [ -n "$bearer" ] || continue
+          bname=''${bearer##*/}
+          bjson=$(LC_ALL=C mmcli -m "$mid" --bearer "$bname" --output-json 2>/dev/null) || continue
+          [ -n "$bjson" ] || continue
+          [ "$(printf '%s' "$bjson" | jq -r '.bearer.status.connected // "no"')" = yes ] || continue
+          iface=$(printf '%s' "$bjson" | jq -r '.bearer.status.interface // empty')
+          addr=$(printf '%s' "$bjson" | jq -r '.bearer["ipv4-config"].address // empty')
+          prefix=$(printf '%s' "$bjson" | jq -r '.bearer["ipv4-config"].prefix // empty')
+          gw=$(printf '%s' "$bjson" | jq -r '.bearer["ipv4-config"].gateway // empty')
+          mtu=$(printf '%s' "$bjson" | jq -r '.bearer["ipv4-config"].mtu // empty')
+          [ -n "$iface" ] && [ -n "$addr" ] && [ "$addr" != -- ] && [ "$prefix" != -- ] || continue
+          [ -n "$mtu" ] && [ "$mtu" != -- ] || mtu=1400
+          ip link set dev "$iface" mtu "$mtu" up 2>/dev/null || true
+          ip addr replace "$addr/$prefix" dev "$iface" 2>/dev/null || true
+          if [ -n "$gw" ] && [ "$gw" != -- ]; then
+            ip route replace default via "$gw" dev "$iface" metric 600 2>/dev/null || true
+          fi
+          ;;
+      esac
+    done
+  '';
 in
 {
   boot.kernelModules = [
@@ -128,5 +181,23 @@ in
       done
       exit 1
     '';
+  };
+
+  systemd.services.venus-modem-connect = {
+    description = "venus: enable the modem, connect the 5G bearer and configure its netdev";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "ModemManager.service" ];
+    wants = [ "ModemManager.service" ];
+    path = [
+      pkgs.jq
+      pkgs.iproute2
+      pkgs.modemmanager
+    ];
+    serviceConfig = {
+      Type = "simple";
+      ExecStart = "${modemConnect}";
+      Restart = "always";
+      RestartSec = 10;
+    };
   };
 }

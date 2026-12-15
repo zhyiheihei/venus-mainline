@@ -33,7 +33,7 @@ in
     serviceConfig = {
       ExecStart = "${pkgs.qrtr}/bin/qrtr-ns -f 1";
       Restart = "always";
-      RestartSec = 2;
+      RestartSec = 5;
     };
   };
 
@@ -63,7 +63,7 @@ in
     serviceConfig = {
       Type = "simple";
       Restart = "always";
-      RestartSec = 2;
+      RestartSec = 5;
     };
     script = ''
       for pair in modemst1:modem_fs1 modemst2:modem_fs2 fsg:modem_fsg fsc:modem_fsc; do
@@ -84,7 +84,7 @@ in
     serviceConfig = {
       ExecStart = "${tqftpserv}/bin/tqftpserv";
       Restart = "always";
-      RestartSec = 2;
+      RestartSec = 5;
       StateDirectory = "tqftpserv";
     };
   };

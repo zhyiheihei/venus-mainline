@@ -98,7 +98,42 @@ in
       enable = "network";
       enableConfinement = false;
     };
+    qrtr-ns = {
+      enable = "network";
+      enableConfinement = false;
+    };
+    rmtfs = {
+      enable = "network";
+      enableConfinement = false;
+    };
+    tqftpserv = {
+      enable = "network";
+      enableConfinement = false;
+    };
   };
+
+  systemd.services.qrtr-ns.serviceConfig.RestrictAddressFamilies = [
+    "AF_UNIX"
+    "AF_INET"
+    "AF_INET6"
+    "AF_QIPCRTR"
+  ];
+  systemd.services.rmtfs.serviceConfig = {
+    PrivateDevices = false;
+    RestrictAddressFamilies = [
+      "AF_UNIX"
+      "AF_INET"
+      "AF_INET6"
+      "AF_NETLINK"
+      "AF_QIPCRTR"
+    ];
+  };
+  systemd.services.tqftpserv.serviceConfig.RestrictAddressFamilies = [
+    "AF_UNIX"
+    "AF_INET"
+    "AF_INET6"
+    "AF_QIPCRTR"
+  ];
   # 以前这里有 `lantian.harden."venus-net-watch".enable` 与
   # `systemd.services.venus-net-watch.serviceConfig.BindPaths`。venus-net-watch 现在只在
   # 调试版存在（venus-hardware.nix 里被 venus.debug.enable 门控），正式版再引用它会在

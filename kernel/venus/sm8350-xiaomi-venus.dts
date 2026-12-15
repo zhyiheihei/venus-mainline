@@ -675,12 +675,12 @@
 &ipa {
 	qcom,gsi-loader = "self";
 	memory-region = <&pil_ipa_fw_mem>;
-	firmware-name = "qcom/sm8350/xiaomi/venus/ipa_fws.mbn";
+	firmware-name = "qcom/sm8350/xiaomi/venus/ipa_fws.mdt";
 	status = "okay";
 };
 
 &mpss {
-	firmware-name = "qcom/sm8350/xiaomi/venus/modem.mbn";
+	firmware-name = "qcom/sm8350/xiaomi/venus/modem.mdt";
 	status = "okay";
 };
 
@@ -1528,9 +1528,7 @@
 
 /* ---- 阶段2: 只保留 UFS/USB2/稳压器/tlmm/串口/屏幕日志, 其余逐步再开 ---- */
 &cdsp { status = "disabled"; };
-&mpss { status = "disabled"; };
 &slpi { status = "disabled"; };
-&ipa { status = "disabled"; };
 
 /*
  * qcom_geni_serial 需要 aliases 里的 serialN 才能拿到 line 号；

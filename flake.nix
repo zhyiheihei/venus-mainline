@@ -57,6 +57,7 @@
             ./nixos/venus-fleet.nix
             ./nixos/boot-image.nix
             ./nixos/boot-sync.nix
+            ./nixos/modem.nix
           ];
           boot.kernelPackages = inputs.nixpkgs.lib.mkForce (venusKernelPackages false);
         };

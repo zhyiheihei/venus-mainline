@@ -12,7 +12,22 @@ let
   });
   modemConnect = pkgs.writeShellScript "venus-modem-connect" ''
     APN="''${VENUS_MODEM_APN:-3gnet}"
+    V6_TABLE=6000
+    V6_RULE_PRIO=6000
     last_reset=$(date +%s)
+    connect() {
+      mmcli -m "$1" --simple-connect="apn=$APN,ip-type=ipv4v6" >/dev/null 2>&1 || true
+    }
+    cleanup_v6() {
+      for old in $(ip -6 -o addr show dev "$1" scope global 2>/dev/null | awk '{print $4}'); do
+        ip -6 rule del from "$old" lookup "$V6_TABLE" 2>/dev/null || true
+      done
+      while ip -6 rule show 2>/dev/null | grep -q "lookup $V6_TABLE"; do
+        ip -6 rule del lookup "$V6_TABLE" 2>/dev/null || break
+      done
+      ip -6 addr flush dev "$1" scope global 2>/dev/null || true
+      ip -6 route del default table "$V6_TABLE" 2>/dev/null || true
+    }
     while true; do
       sleep 5
       mmcli -L 2>/dev/null | grep -q 'Modem/' || continue
@@ -29,7 +44,7 @@ let
           ;;
         enabled|searching)
           if [ "$reg" = "home" ] || [ "$reg" = "roaming" ]; then
-            mmcli -m "$mid" --simple-connect="apn=$APN" >/dev/null 2>&1 || true
+            connect "$mid"
           elif [ $((now - last_reset)) -gt 120 ]; then
             last_reset=$now
             mmcli -m "$mid" --disable >/dev/null 2>&1 || true
@@ -38,15 +53,19 @@ let
           fi
           ;;
         registered)
-          mmcli -m "$mid" --simple-connect="apn=$APN" >/dev/null 2>&1 || true
+          connect "$mid"
           ;;
         connected)
-          bearer=$(printf '%s' "$json" | jq -r '.modem.generic.bearers[0] // empty')
-          [ -n "$bearer" ] || continue
-          bname=''${bearer##*/}
-          bjson=$(LC_ALL=C mmcli -m "$mid" --bearer "$bname" --output-json 2>/dev/null) || continue
+          bjson=""
+          for b in $(printf '%s' "$json" | jq -r '.modem.generic.bearers[]? // empty'); do
+            bname=''${b##*/}
+            cand=$(LC_ALL=C mmcli -m "$mid" --bearer "$bname" --output-json 2>/dev/null) || continue
+            if [ "$(printf '%s' "$cand" | jq -r '.bearer.status.connected // "no"')" = yes ]; then
+              bjson="$cand"
+              break
+            fi
+          done
           [ -n "$bjson" ] || continue
-          [ "$(printf '%s' "$bjson" | jq -r '.bearer.status.connected // "no"')" = yes ] || continue
           iface=$(printf '%s' "$bjson" | jq -r '.bearer.status.interface // empty')
           addr=$(printf '%s' "$bjson" | jq -r '.bearer["ipv4-config"].address // empty')
           prefix=$(printf '%s' "$bjson" | jq -r '.bearer["ipv4-config"].prefix // empty')
@@ -58,6 +77,23 @@ let
           ip addr replace "$addr/$prefix" dev "$iface" 2>/dev/null || true
           if [ -n "$gw" ] && [ "$gw" != -- ]; then
             ip route replace default via "$gw" dev "$iface" metric 600 2>/dev/null || true
+          fi
+          v6addr=$(printf '%s' "$bjson" | jq -r '.bearer["ipv6-config"].address // empty')
+          v6prefix=$(printf '%s' "$bjson" | jq -r '.bearer["ipv6-config"].prefix // empty')
+          v6gw=$(printf '%s' "$bjson" | jq -r '.bearer["ipv6-config"].gateway // empty')
+          if [ -n "$v6addr" ] && [ "$v6addr" != -- ] && [ -n "$v6prefix" ] && [ "$v6prefix" != -- ] && [ -n "$v6gw" ] && [ "$v6gw" != -- ]; then
+            v6cidr="$v6addr/$v6prefix"
+            cur6=$(ip -6 -o addr show dev "$iface" scope global 2>/dev/null | awk '{print $4}')
+            if ! printf '%s\n' "$cur6" | grep -qx "$v6cidr"; then
+              cleanup_v6 "$iface"
+              ip -6 addr replace "$v6cidr" dev "$iface" 2>/dev/null || true
+            fi
+            ip -6 route replace default via "$v6gw" dev "$iface" table "$V6_TABLE" 2>/dev/null || true
+            if ! ip -6 rule show 2>/dev/null | grep -q "from $v6cidr lookup $V6_TABLE"; then
+              ip -6 rule add from "$v6cidr" lookup "$V6_TABLE" priority "$V6_RULE_PRIO" 2>/dev/null || true
+            fi
+          else
+            cleanup_v6 "$iface"
           fi
           ;;
       esac

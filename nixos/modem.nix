@@ -225,6 +225,7 @@ in
     after = [ "ModemManager.service" ];
     wants = [ "ModemManager.service" ];
     path = [
+      pkgs.gawk
       pkgs.jq
       pkgs.iproute2
       pkgs.modemmanager

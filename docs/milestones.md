@@ -680,3 +680,20 @@ UCM2 配置随闭包落到 `/etc/alsa/ucm2`，`ALSA_CONFIG_UCM2` 走会话环境
 
 日志位置：`~/.cache/ai-agent/batch-verify1.txt`、`batch-verify2.txt`、`sensor-verify2.txt`、
 `sensor-test2.txt`、`cam-topo2.txt`、`sensor-diag.txt`。
+
+## M14（2026-12-25）：GPU/Vulkan 修复与 reDroid 恢复
+
+**GPU/Vulkan**：`1d119e9` 把 `qcom/sm8350/a660_zap.mbn` 从 `.mdt` 软链改为复制真实 `a660_zap.elf`（14264 B），
+与上游 `venus-rootfs-sync` 一致。部署闭包
+`lj07axw68wvwj2m1614damyvdwcn1awi-nixos-system-venus-27.05pre1143916.23bf3288d87f`
+（boot.img md5 `ee10925ae5f3611aa82320b6294cb334`）后：dmesg `Loaded GMU firmware v3.1.8` 无报错，
+`/sys/kernel/debug/dri/1/gpu` `gpu-initialized: 1`、`revision: 660`；
+`vulkaninfo --summary` → `deviceName = Turnip Adreno (TM) 660`、`driverName = turnip`、`Mesa 26.3.2`。
+**reDroid**：本机 `~/.cache/ai-agent/rd-docker-archive2.tar.gz` 推上设备 `podman load` 为
+`docker.io/nvt1904/redroid-a14-gapps-nosecure-arm64:4bf9237`（scp 18s + load 88s）；archive 是单层扁平化产物，
+缺顶层空目录/符号链接与 `/init.environ.rc`；在镜像内补 `/linkerconfig`、`/second_stage_resources`、
+`/bin -> /system/bin`、`/init -> /system/bin/init`、`/etc -> /system/etc`、`/init.environ.rc`，
+并在 `system/build.prop`+`vendor/build.prop` 加 `ro.boot.fake_battery=1`（host `qcom-battmgr-bat/temp=300000`
+被 Android health HAL 判为电池过热，system_server 发 `shutdown,thermal,battery`）。
+修复后镜像 ID `1ee0f510fc0d`，`podman-redroid` active/running，`sys.boot_completed=1`，
+`adb -s 192.168.0.68:5555 shell getprop sys.boot_completed` = 1；设备残留临时文件已清理。

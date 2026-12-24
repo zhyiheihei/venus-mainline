@@ -6,6 +6,7 @@ in
 {
   config = lib.mkIf (options ? lantian.redroidQualcomm && config.lantian.redroidQualcomm.enable) {
     virtualisation.oci-containers.containers.redroid = {
+      image = lib.mkForce "docker.io/redroid/redroid:14.0.0-latest";
       environment = {
         LIBVA_DRIVER_NAME = "venus";
         LIBVA_DRIVERS_PATH = "/vendor/lib/dri";
@@ -38,6 +39,7 @@ in
         "ro.build.characteristics=default"
         "androidboot.use_redroid_omx=1"
         "androidboot.use_redroid_vaapi=1"
+        "androidboot.fake_battery=1"
       ];
     };
     systemd.services.podman-redroid = {

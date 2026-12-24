@@ -11,6 +11,7 @@ let
   crossPkgs = self.allSystems.x86_64-linux._module.args.pkgs.pkgsCross.aarch64-multiplatform;
 in
 {
+  imports = [ ./venus-redroid.nix ];
   lantian.kernel = lib.mkForce (crossPkgs.callPackage ./kernel.nix { debug = config.venus.debug.enable; });
 
   # fleet 用 impermanence："/" 是 tmpfs，只有 /nix 落盘。board 侧不改这个约定
@@ -69,18 +70,19 @@ in
   boot.extraModulePackages = lib.mkForce [ ];
   # msm 与面板驱动必须在 stage-2 加载（固件在 /run/current-system/firmware，initrd 里没有），
   # 同时列进 boot.kernelModules 让 pruneKernelModules 保留它们。mkForce 仍然挡住 fleet
-  # 组件塞进来的整批模块。
+  # 组件塞进来的整批模块。SM8350 硬件视频编码走 qcom-iris（上游 iris 驱动 + SM8350
+  # secure non-pixel 上下文与编码器参数适配，源码经 kernel/venus/src 原生覆盖）。
   boot.kernelModules = lib.mkForce [
     "msm"
     "panel-xiaomi-venus-k2"
+    "qcom-iris"
+    "system_heap"
     "ipa"
     "qcom_rmtfs_mem"
     "qrtr_smd"
     "rmnet"
   ];
-  # mkAfter 而不是 mkForce：mkForce 会把 nixos-config 侧（minimal-components 与
-  # impermanence）配置的 initrd 模块整段替换掉，导致持久盘所需模块可能缺失。
-  boot.initrd.kernelModules = lib.mkAfter [
+boot.initrd.kernelModules = lib.mkAfter [
     "qcom-refgen-regulator"
     "cec"
     "drm_display_helper"

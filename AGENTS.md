@@ -91,6 +91,7 @@
 | Windows 侧 USB（fastboot / 18D1 / COM） | `tools/win-probe.sh` |
 | fastboot（内置超时，无设备返回 3） | `tools/win-fastboot.sh devices` / `"flash boot_b C:/…"` |
 | 从闭包组装 boot.img（cmdline 唯一来源） | `tools/boot-img.sh <closure> <out.img> [--dtb <dtb>]` |
+| 解析 boot.img（内核/DTB/ramdisk/cmdline/md5 对比，替换 AOSP unpack_bootimg） | `tools/unpack-boot-img.py <img> <out-dir>` |
 | 部署（推闭包 + 可选 dd 写 boot_b/boot_a 并逐个读回校验 + 切 profile/GC 根 + 重启，全程 SSH 不碰 fastboot） | `tools/deploy.sh <closure> [--boot-img <img>\|--build-boot-img] [--no-reboot]`（`VENUS_PORT=2222` 用于 fleet） |
 | 日常部署（fleet）：激活时由 `venus-boot-sync` 自己写两个槽 | `make` / `nix run .#colmena -- apply --no-substitute --on venus`（在 `nixos-config`） |
 | 取回完整日志（rsync 设备 `/nix/persistent`，含 initrd/stage-2/diag 三份） | `tools/fetch-logs.sh [目录]` |

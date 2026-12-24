@@ -62,7 +62,7 @@ fi
 
 if [ -n "$img" ]; then
   [ -f "$img" ] || { echo "boot.img 不存在: $img" >&2; exit 1; }
-  size=$(stat -c %s "$img"); md5=$(md5sum "$img" | cut -c1-32)
+  size=$(stat -L -c %s "$img"); md5=$(md5sum "$img" | cut -c1-32)
   echo "== 写 boot_b + boot_a: $img ($size 字节, md5 $md5)"
   scp "${scpopt[@]}" "$img" "$user@$ip:/nix/persistent/boot-deploy.img" >/dev/null
   # 两个槽写同一份（AGENTS 第 16 节）：b 槽起不来时 ABL 回落 a 槽，a 槽必须是新 initrd。

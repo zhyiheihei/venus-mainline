@@ -161,7 +161,7 @@ tools/mkbtrfs-img.sh "$C" ~/.cache/venus-k27/venus-btrfsN.simg --hostkey <host k
 8. **`wpa_supplicant-wlan0.service` 是历史遗留的坏单元**：仓库里只覆盖了 `ProcSubset`/`ProtectProc`，
    生成的单元没有 `ExecStart`，systemd 261 直接拒载（`Service has no ExecStart=… Refusing.`）。
    真正干活的是 `wpa_supplicant.service`。这个覆盖块应当删掉（尚未删，见待办）。
-9. **刷机一律走 Windows 主机**（`molis@192.168.0.143`，platform-tools 在
+9. **刷机一律走 Windows 主机**（`molis@192.168.0.144`，platform-tools 在
    `C:\Users\molis\mi11\platform-tools`）：本机 fastboot 大传输会断。
    必须用 `tools/win-fastboot.sh`（调前调后 `taskkill fastboot.exe`，内置超时），
    禁止直接 `tools/win.sh "fastboot …"`（找不到设备会无限等待，遗留进程会在下次插线时突然执行）。

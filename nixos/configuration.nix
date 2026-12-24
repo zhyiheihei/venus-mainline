@@ -12,6 +12,7 @@ in
     ./venus-hardware.nix
     ./boot-image.nix
     ./boot-sync.nix
+    ./boot-slot.nix
     ./modem.nix
   ];
 

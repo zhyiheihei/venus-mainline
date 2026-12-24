@@ -51,12 +51,24 @@
           );
         in
         {
+        packages.x86_64-linux.venus-vaapi-driver =
+          let
+            driverPkgs = import nixpkgs.outPath {
+              system = "x86_64-linux";
+              config = {
+                allowUnfree = true;
+                android_sdk.accept_license = true;
+              };
+            };
+          in
+          driverPkgs.callPackage ./nixos/venus-vaapi-driver.nix { };
         nixosModules.venus = {
           imports = [
             ./nixos/venus-hardware.nix
             ./nixos/venus-fleet.nix
             ./nixos/boot-image.nix
             ./nixos/boot-sync.nix
+            ./nixos/boot-slot.nix
             ./nixos/modem.nix
           ];
           boot.kernelPackages = inputs.nixpkgs.lib.mkForce (venusKernelPackages false);

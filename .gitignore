@@ -26,6 +26,9 @@ nixos/firmware/ath11k/WCN6855/*
 !nixos/firmware/qcom/
 nixos/firmware/qcom/*
 !nixos/firmware/qcom/a660_*
+!nixos/firmware/qcom/vpu/
+nixos/firmware/qcom/vpu/*
+!nixos/firmware/qcom/vpu/vpu20_4v.mbn
 !nixos/firmware/qcom/sm8350/
 nixos/firmware/qcom/sm8350/*
 !nixos/firmware/qcom/sm8350/xiaomi/
@@ -38,3 +41,12 @@ nixos/firmware/qcom/sm8350/xiaomi/venus/*
 # 本机缓存/日志
 .venus-logs/
 *.log
+
+# 本机参考资料与临时内核源码树（不参与构建/提交）
+kernel/linux-*/
+kernel/ref/
+kernel/venus/initramfs/
+kernel/venus/mkbootimg.py
+kernel/venus/panel-venus-k2-test.c
+kernel/venus/star-reference.dts
+__pycache__/

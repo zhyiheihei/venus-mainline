@@ -479,3 +479,73 @@ zram zstd）+ 本版的内存与回收调优。
 两者当时还在重启），手工 `systemctl start` 后 200、container 内 supervisord/cron 正常；wings 随后
 `fetching list of servers` 成功。Minecraft 实例（`34954677-…`）不会自动起，需要面板里手动 Start
 或另行处理。
+
+## M9（2026-12-10 10:20）：加密磁盘 swap（sda29）+ 一次 fb 恢复
+
+**改动**：分区表尾部加 `sda29`（6 GiB，`0657FD6D` swap），persistent userdata 从 234.2G 缩到
+228.2G（`btrfs filesystem resize` 在线缩）→ `swapDevices` 用 `randomEncryption`（dm-crypt plain），
+激活后 `/dev/dm-0` 6G，`zram0` 自动关闭。
+
+| 项 | 值 |
+|---|---|
+| 闭包 / boot.img | `iay2vr6hpnq45p0lpvv72gaccg9zgbk9-nixos-system-venus-27.05pre1131287.78cc855faf43` / `12ed4dd5f0cf481cb09a61ec7f026723` |
+| 与上一版差异 | 只有 ramdisk：25,383,377 → 26,279,526 字节（+896 KB，cryptsetup/dm-crypt）；kernel `7defb895…`、DTB `51c4f6dd…`、cmdline 逐字节相同 |
+| 槽写入 | `venus-boot-sync.log`：`writing boot_b/a … want 12ed4dd5…` → `verified` → `boot partitions synced` |
+| 部署异常 | `colmena apply` 在 activation 里 `mkswap-dev-sda29` 以 exit 4 失败（当次内核还没重启，`/dev/sda29` 不存在），exit 4；profile 已切 |
+| 重启后 | `/run/booted-system` = 新闭包；`swapon --show` = `/dev/dm-0 6G`；`zramctl` 空；`systemctl --failed` 空 |
+
+**故障与恢复**：09:39 那次重启后设备一直没回来，用户在控制台看到它在 fastboot。
+fb 里 `getvar all` 显示 `current-slot:a`、`slot-unbootable:a:yes`、`slot-retry-count:a:0`
+（a 槽重试耗尽被判不可引导），`boot_a/boot_b` 分区各 `0xC000000`。
+
+恢复用的就是仓库里现成的路径（只走 Windows 中转，本机不碰 USB）：
+
+1. 用上一版镜像 `venus-boot.img`（`a68ebb02ca051690fd05667d4495e5f0`）`tools/preflight-flash.sh`
+   过闸（ramdisk 25,383,377 ≤ 30 MB、header `os_version` 14.0.0/2099-12 齐）
+2. `scp` 到 Windows 的 `C:\Users\molis\mi11\`，`tools/win-fastboot.sh` 依次
+   `flash boot_a` / `flash boot_b`（各 `OKAY`）→ `set_active a` → `reboot`
+3. 45 秒后 WiFi 起来、2222 SSH 通
+
+**经验**：`set_active` 会把目标槽的 `unbootable` 清掉，是 fb 里恢复 A/B 的关键一步；
+只 flash 不 `set_active` 仍会继续落回 fb。恢复后 `venus-boot-sync` 在下一次激活时
+按闭包重写两个槽（本次写完仍是 `12ed4dd5…`，即恢复后的第一次重启就是用新镜像起的，
+设备正常——说明 09:39 那次失败不是镜像本身，恢复后无法在设备日志里定位到当时的原因：
+`journalctl --list-boots` 里那段时间没有任何 boot 记录，initrd 阶段就没起来）。
+
+
+## M10（2026-12-24）：SM8350 Venus 硬件 H.264 编码接入 reDroid / scrcpy
+
+**能力**：redroid 的 `OMX.redroid.h264.encoder` 走 Venus VPU 硬编，不再占用 CPU 软编；
+720×1280、60fps 参数下 scrcpy 实时镜像正常结束（rc=0），`/vendor/lib/dri/venus_drv_video.so`
+由闭包挂载。
+
+**关键改动**
+
+- 内核 `qcom-iris`：编码器 ARP/PERSIST 等内部缓冲改走 SM8350 的 `cp_nonpixel` IOMMU 上下文
+  （SID `0x2104`、VMID `0xb`），由 `iris_non_pixel.c` 分配、映射并把 IOVA 交给固件；
+  `arm-smmu-qcom.c` 为带 `qcom,iommu-vmid` 的客户端共享目标 VM 页表页，避免固件第一次
+  编码 DMA 打穿 SMMU 导致 SoC 硬复位。
+- 板级 DTS 用回上游原生 `&iris`，固件为小米签名 `qcom/vpu/vpu20_4v.mbn`（TZ PAS 可接收）。
+- `nixos/venus-vaapi-driver`：采用上游 `snowf14k3/venus-vaapi-driver` 源码树，适配
+  `iris_driver`/`qcom-iris` 名称、`__vaDriverInit_1_0` ABI、FFmpeg RGB→NV12 的 VideoProc
+  路径与可选项容错控制。
+- `nixos/venus-redroid.nix`：挂 `/dev/video0`、`/dev/video1`、`/dev/dri`、`/dev/dma_heap`，
+  `venus_drv_video.so` 同时挂成 `msm_drv_video.so`；用原始 redroid 镜像 +
+  entrypoint `/system/bin/init second_stage`，不改镜像内容；加 `use_redroid_omx=1`、
+  `use_redroid_vaapi=1`。
+
+**验证**
+
+| 项 | 证据 |
+|---|---|
+| 固件 / 设备 | `qcom_iris` 绑定，`/dev/video0` = `qcom-iris-decoder`，`/dev/video1` = `qcom-iris-encoder` |
+| 直接 V4L2 | 1280×720 NV12 编码 30/30 帧，输出 109,131 字节 H.264，`ffprobe`：`High`、`level=41`、`1280x720` |
+| VAAPI | `vaInitialize` 成功，`vaEndPicture` 成功，输出首包 `00 00 00 01` |
+| redroid / scrcpy | `podman-redroid.service` active；scrcpy `--no-audio --max-fps=60 --video-bit-rate=8M --time-limit=4` rc=0；logcat 显示 `OMX.redroid.h264.encoder`、无 `avcodec_send_frame failed` |
+| 闭包 / boot.img | `fjhbri89kd9xcx9nq988n71xvrfn5kcm-nixos-system-venus-27.05pre1143916.23bf3288d87f` / `8e6a22c92f04e3407ea99cc778431434`（与上一版相同，未写槽） |
+| 驱动 | `/nix/store/4xa2nrxmlbbi901sa2mdxq41rlqnhhsr-venus-vaapi-driver-0.12.0/lib/dri/venus_drv_video.so` md5 `126cf10d35900ccb442873fd75d76c2c` |
+| 系统 | `systemctl --failed` 空；`venus-boot-sync.log` 显示 `boot_a/boot_b already 8e6a22c9…` |
+
+**已知限制**：实时 scrcpy 镜像可用；`scrcpy --record` / `screenrecord` 写 MP4 会因
+`RedroidAVCEnc` 不单独输出 CSD（`The first video packet is not a config packet`）失败，
+但底层 H.264 码流本身正常。

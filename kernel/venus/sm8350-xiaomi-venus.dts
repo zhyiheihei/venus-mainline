@@ -619,7 +619,30 @@
 	clock-frequency = <400000>;
 	status = "okay";
 
-	/* AWINIC AW8697 vibrator @ 5a */
+	haptics@5a {
+		compatible = "awinic,aw8697";
+		reg = <0x5a>;
+
+		interrupts-extended = <&tlmm 119 IRQ_TYPE_EDGE_FALLING>;
+		reset-gpios = <&tlmm 155 GPIO_ACTIVE_HIGH>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&aw8697_irq_default_state>;
+
+		awinic,f0-preset = <1700>;
+		awinic,f0-coefficient = <260>;
+		awinic,f0-calibration-percent = <7>;
+		awinic,drive-level = <73>;
+		awinic,f0-detection-play-time = <9>;
+		awinic,f0-detection-wait-time = <3>;
+		awinic,f0-detection-repeat = <1>;
+		awinic,f0-detection-trace = <31>;
+		awinic,boost-debug = /bits/ 8 <0x30 0xeb 0xd4>;
+		awinic,tset = /bits/ 8 <0x12>;
+		awinic,r-spare = /bits/ 8 <0x68>;
+		awinic,bemf-upper-threshold = <8>;
+		awinic,bemf-lower-threshold = <1016>;
+	};
 };
 
 &i2c8 {
@@ -670,6 +693,20 @@
 &i2c15 {
 	clock-frequency = <1000000>;
 	status = "okay";
+
+	nfc@28 {
+		compatible = "nxp,nxp-nci-i2c";
+		reg = <0x28>;
+
+		interrupt-parent = <&tlmm>;
+		interrupts = <87 IRQ_TYPE_EDGE_RISING>;
+
+		enable-gpios = <&tlmm 62 GPIO_ACTIVE_HIGH>;
+		firmware-gpios = <&tlmm 86 GPIO_ACTIVE_HIGH>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&nfc_default_state>;
+	};
 };
 
 &ipa {
@@ -1576,3 +1613,30 @@
 	};
 };
 
+/* SM8350 上 video-codec@aa00000 用上游原生 qcom-venus 驱动（sm8350-venus 资源表，HFI 6XX）。
+ * 不能走 iris：vpu20_p4 / vpu20_4v 是 IRIS2 gen1 队列协议（5 队列 UC_REGION），
+ * 且 PICO4 (XR2, 同 vpu20) 实测 iris 只支持解码、编码不可用。
+ * TZ(PAS) 固件路径要求没有 video-firmware 子节点，否则零售机 EL1 写 wrapper 会
+ * synchronous external abort（见 docs/experiments.md）。固件必须是小米签名的 vpu20_4v.mbn，
+ * linux-firmware 的通用 vpu20_p4.mbn 会被 PAS 以 -EINVAL (-22) 拒绝。 */
+&iris {
+	firmware-name = "qcom/vpu/vpu20_4v.mbn";
+	status = "okay";
+};
+
+&tlmm {
+	aw8697_irq_default_state: aw8697-irq-default-state {
+		pins = "gpio119";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+		input-enable;
+	};
+
+	nfc_default_state: nfc-default-state {
+		pins = "gpio62", "gpio63", "gpio86", "gpio87";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};

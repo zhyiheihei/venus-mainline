@@ -1,10 +1,12 @@
 { config, lib, options, pkgs, ... }:
 
 let
-  # 厂商固件：ath11k WCN6851 hw1.1（4MB）与 Adreno 660 的 zap/gmu/sqe（约 120KB）进 git，
+  # 厂商固件：ath11k WCN6851 hw1.1（4MB）、Adreno 660 的 zap/gmu/sqe（约 120KB）、
+  # 以及小米签名的 Venus VPU 固件 vpu20_4v.mbn（2MB）进 git，
   # 其余（qca 蓝牙、ADSP）只在本机工作区存在。路径必须与驱动请求的名字一致：
   #   lib/firmware/ath11k/...                ath11k
   #   lib/firmware/qcom/a660_{sqe.fw,gmu.bin,zap.mdt,zap.b0*}   adreno（少了 qcom/ 这一级就永远 -2）
+  #   lib/firmware/qcom/vpu/vpu20_4v.mbn      iris（TZ PAS 只接收小米签名的那套，linux-firmware 的 vpu20_p4.mbn 会被 -22 拒收）
   # 做存在性判断：没有本地 firmware 目录（例如只有 partial checkout）则退回 nixpkgs 的
   # linux-firmware，避免求值期报 "path .../nixos/firmware does not exist"。
   hasLocalFirmware = builtins.pathExists ./firmware;
@@ -20,6 +22,10 @@ let
       mkdir -p $out/lib/firmware
     ''
   );
+  venusVpuFirmware = pkgs.runCommandLocal "venus-vpu-firmware" { compressFirmware = false; } ''
+    mkdir -p $out/lib/firmware/qcom/vpu
+    cp ${./firmware}/qcom/vpu/vpu20_4v.mbn $out/lib/firmware/qcom/vpu/
+  '';
   venusDebug = config.venus.debug.enable;
   venusGadget = ''
     venus_usb_log() {
@@ -888,13 +894,14 @@ in
     "drm_exec" "drm_gpuvm" "gpu-sched" "mdt_loader" "ubwc_config"
     "dm-mod"
   ];
-  boot.kernelModules = lib.mkAfter [ "msm" "panel-xiaomi-venus-k2" ];
+  boot.kernelModules = lib.mkAfter [ "msm" "panel-xiaomi-venus-k2" "system_heap" "qcom-iris" ];
+  # 本板 VPU 由 qcom-venus（sm8350-venus）接管，见 venus-fleet.nix。
 
   hardware.graphics = {
     enable = true;
     extraPackages = [ pkgs.mesa ];
   };
-  hardware.firmware = [ venusFirmware ]
+  hardware.firmware = [ venusFirmware venusVpuFirmware ]
     ++ lib.optionals (!hasLocalFirmware) [ pkgs.linux-firmware ];
 
   };

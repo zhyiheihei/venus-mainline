@@ -9,14 +9,26 @@ here=$(cd "$(dirname "$0")" && pwd)
 port=${MI11_COM:-COM3}
 baud=${MI11_BAUD:-115200}
 winuser=${MI11_WIN_USER:-molis}
+cfg=${XDG_CONFIG_HOME:-$HOME/.config}/mi11
+winhost=${MI11_WIN_HOST:-$(cat "$cfg/win-host" 2>/dev/null || true)}
+[ -n "$winhost" ] || { echo "missing windows host: set MI11_WIN_HOST 或 ~/.config/mi11/win-host" >&2; exit 1; }
+case $winhost in *@*) ;; *) winhost="$winuser@$winhost" ;; esac
 waitsec=${MI11_WAIT:-0}
+
+# 与 win.sh 一致：公钥不通时回退密码（Windows 侧常只配了密码）
+scp_put() {
+  scp -o BatchMode=yes -o StrictHostKeyChecking=no -o LogLevel=ERROR "$1" "$2" 2>/dev/null && return 0
+  pass=${MI11_WIN_PASS:-$(cat "$cfg/win-pass" 2>/dev/null || true)}
+  [ -n "$pass" ] || return 1
+  nix shell nixpkgs#sshpass -c sshpass -p "$pass" scp -o StrictHostKeyChecking=no -o LogLevel=ERROR "$1" "$2"
+}
 if [ "${1:-}" = "--read" ]; then sec=${2:-5}; payload="";
 else sec=${2:-8}; payload=${1:?'usage: serial.sh "<命令>" [秒] | serial.sh --read [秒]'}; fi
 
 tmp=$(mktemp)
-scp -o StrictHostKeyChecking=no -o LogLevel=ERROR "$here/ser.ps1" "$winuser@192.168.0.143:/Users/$winuser/mi11/ser.ps1" >/dev/null || { echo "传 ser.ps1 失败" >&2; exit 1; }
+scp_put "$here/ser.ps1" "$winhost:/Users/$winuser/mi11/ser.ps1" >/dev/null || { echo "传 ser.ps1 失败" >&2; exit 1; }
 if [ -n "$payload" ]; then printf '%s\n' "$payload" > "$tmp";
-  scp -o StrictHostKeyChecking=no -o LogLevel=ERROR "$tmp" "$winuser@192.168.0.143:/Users/$winuser/mi11/serial-cmd.txt" >/dev/null || { rm -f "$tmp"; echo "传命令文件失败" >&2; exit 1; }
+  scp_put "$tmp" "$winhost:/Users/$winuser/mi11/serial-cmd.txt" >/dev/null || { rm -f "$tmp"; echo "传命令文件失败" >&2; exit 1; }
 fi
 rm -f "$tmp"
 

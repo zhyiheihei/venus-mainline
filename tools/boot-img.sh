@@ -54,7 +54,8 @@ if [ "$from_kp" = 1 ] && [ -f "$closure/kernel-params" ]; then
   # 去掉 init=（下面重建）、重复的 console=（避免 /dev/console 落到错的设备上）、
   # 以及 vt.default_{red,grn,blu}（纯配色，单条 70+ 字符，会把 cmdline 的 512 字节主字段撑爆，
   # 撑爆后 mkbootimg 会把尾巴切到 extra_cmdline 字段，是否被 ABL 传下去不可靠）；
-  # 再去掉 swapaccount=1（venus 没有 swap）与 delayacct（不需要延迟记账）。
+  # 再去掉 swapaccount=1（per-cgroup swap 记账用不上：venus 的 6G swap 只在 stage-2 激活，
+  # 不为它开记账）与 delayacct（不需要延迟记账）。
   kp=$(sed -e 's/[[:space:]]*init=[^[:space:]]*//g' \
           -e 's/[[:space:]]*console=[^[:space:]]*//g' \
           -e 's/[[:space:]]*vt\.default_\(red\|grn\|blu\)=[^[:space:]]*//g' \

@@ -3,7 +3,7 @@
   lib,
 }:
 let
-  version = "7.2.6";
+  version = "7.3.11";
 
   # 只有 kernel/venus 下真正参与构建的文件进内核 derivation。用 filterSource /
   # writeText 把它们变成"内容决定 store path"的独立输入；直接用 ${../kernel/venus}
@@ -24,6 +24,8 @@ let
 
   applyScript = buildPkgs.writeText "apply-kernel-patches.sh" (builtins.readFile ../tools/apply-kernel-patches.sh);
 
+  boardSrc = ../kernel/venus/src;
+
   patchset = buildPkgs.runCommand "venus-patchset" { } ''
     mkdir -p $out/tools $out/kernel
     cp ${applyScript} $out/tools/apply-kernel-patches.sh
@@ -32,7 +34,7 @@ let
 
   src = buildPkgs.fetchurl {
     url = "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-${version}.tar.xz";
-    hash = "sha256-A5rvhPKwmUrto/T8/D0C7J16m7uQIOomTEP0Rshg9gY=";
+    hash = "sha256-gROyLUDzuXEoPhNOXGZrOtfzh02cHpu8A1bKP/bPxl4=";
   };
 
   # 打好补丁、装好板级 DTS 的内核源码树。boot.img 里的 DTB 也从这棵树编，
@@ -46,6 +48,9 @@ let
     export KSRC=$PWD
     bash ${patchset}/tools/apply-kernel-patches.sh
     cp ${patchset}/kernel/venus/sm8350-xiaomi-venus.dts arch/arm64/boot/dts/qcom/sm8350-xiaomi-venus.dts
+    chmod -R u+w .
+    cp -r ${boardSrc}/. .
+    chmod -R u+w .
     sed -i '/sm8350-xiaomi-venus.dtb/d' arch/arm64/boot/dts/qcom/Makefile
     printf 'dtb-$(CONFIG_ARCH_QCOM)\t+= sm8350-xiaomi-venus.dtb\n' >> arch/arm64/boot/dts/qcom/Makefile
     cd ..

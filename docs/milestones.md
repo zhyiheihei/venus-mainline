@@ -584,3 +584,39 @@ UCM2 配置随闭包落到 `/etc/alsa/ucm2`，`ALSA_CONFIG_UCM2` 走会话环境
 | 系统 | 设备重启后 `/run/booted-system` = 新闭包，7.3.11；`systemctl --failed` 仅历史 `venus-rtc-*` |
 
 **已知遗留**：`wcd938x_codec` 启动时 MBHC/阻抗检测打印大量 `ASoC error (-16)` / `adc timeout` / `Impedance detect ramp error`（不影响播放/录音）；顶扬/顶麦的独立回环尚未验证。下一步在 `experiment/omnipha-upstream` 分支以 `omnipha/linux-qualcomm-sm8350` 作为上游内核源重做整机硬件接入，本分支保留作对照。
+
+## M12（2026-12-24）：上游内核 7.3.8 的 venus 音频单元复刻
+
+**能力**：内核换成 `omnipha/linux-qualcomm-sm8350`（Linux 7.3.8，rev `57cdeee3146d2d67f95f132c4e6d30f9e89a5bc7`）后，
+第一个硬件单元（音频）在 NixOS 上复刻完成：声卡、双 CS35L41、WCD9385、UCM2、播放/录音/声学回环全部通过。
+
+**关键改动（仅 NixOS 侧适配，硬件支持全走上游树）**
+
+- `nixos/linux-source.nix`：`patchedSrc = fetchFromGitHub omnipha/linux-qualcomm-sm8350`。
+- `nixos/boot-image.nix`：生成的 DTS 里补 `qcom,board-id = <0x10008 0>`（上游独立 DTS 写 `<0 0>`，ABL 会拒绝）、
+  给 `&sound` 补 `status = "okay"`（上游板级 DTS 漏了，其混合 DTB 脚本在生成时补）、删除 `/chosen/bootargs`。
+- `nixos/venus-hardware.nix`：
+  - `venus-firmware-stage`：模块加载前从只读 `modem_b` 复制 `adsp.*`/`slpi.*` 及 jsn 到 `/lib/firmware/qcom/sm8350`；
+  - `venus-remoteproc`：启动 ADSP/SLPI；
+  - `venus-adsp-usb-recover`：复刻上游在 ADSP charger_pd 启动后重绑 dwc3 的脚本；
+  - 去掉旧 CS35L41/pmic_glink 黑名单，保留上游 OTG USB 配置（旧 peripheral/串口 workaround 已弃用）。
+  - 固件包内增加 `qcom/sm8350/{modem,ipa_fws}.mdt` 等软链与 `a660_zap.mbn -> ../a660_zap.mdt`，匹配上游 DTS 路径。
+- `nixos/kernel-config`：补 `SND_SOC_DMIC`、`SND_SOC_QDSP6_Q6VOICE`、`SND_SOC_LPASS_WSA_MACRO`；
+  面板/触摸驱动换上游名 `panel-xiaomi-venus-38-08-0a`、`stmfts_spi`。
+
+**验证（2026-12-24，fleet 闭包 `y9vzgpm8j81wd83q8fhvpr3vcdf3vqpi-nixos-system-venus-27.05pre1143916.23bf3288d87f`，boot.img md5 `1ad73f02d1f26502f06e05d818a58bbf`，41,406,464 B）**
+
+| 项 | 证据 |
+|---|---|
+| 系统/服务 | 重启后 `/run/booted-system` = `y9vzgpm…`，`uname -r`=7.3.8；`systemctl --failed` = 0；`venus-firmware-stage`/`venus-remoteproc`/`venus-adsp-usb-recover` active |
+| remoteproc | `adsp running`、`modem running`、`slpi running`；`/lib/firmware/qcom/sm8350` 由 modem_b 落盘 57 个文件 |
+| 声卡/编解码 | `card 0 [X11]: sm8250 - Xiaomi Mi 11`；cs35l41 2-0040/2-0042 B2；`wcd938x_codec` 绑定 SWR1/SWR2 |
+| UCM2 | `alsaucm -c 0 set _verb HiFi set _enadev Speaker set _enadev Mic1` rc=0 |
+| 播放/录音 | `aplay -D hw:0,0 tone.wav` rc=0；`arecord -D hw:0,2 -f S16_LE -r 48000 -c 2 -d 3 rec1f.wav` rc=0 |
+| 声学回环 | 基线 rec0u ch0 1kHz amp=0.1（rms 6.2）；边播边录 rec1f ch0 amp=250.4（rms 142.1），ch1=0（顶麦通道未通） |
+| WiFi/显示/触摸 | `wlan0 UP 192.168.0.68/24`、SSID `moli-1004-backup`、freq 5300；`card1`/`renderD128`、面板与 `stmfts_spi` 触摸 probe（见上一轮 `ps617yvic…` 启动与 `~/.cache/ai-agent/k329` 记录） |
+
+**已知遗留**：与上游一致 —— `wcd938x_codec` MBHC 启动期 `ASoC error (-16)`/`adc timeout`/`Impedance detect ramp error`；
+顶麦 ch1 无回环；上游 OTG USB 下 UDC 状态 addressed（按用户决定不再维护旧 peripheral 串口路径，串口仅作 WiFi 未通前的渠道）；
+`/sys/module/firmware_class/parameters/path` 仍是 `/run/current-system/firmware`，ADSP 固件靠 `/lib/firmware` 兜底搜索路径。
+日志位置：`~/.cache/ai-agent/final-verify.txt`、`audio-up-loop.txt`、`audio-test/rec1f.wav`、`deploy-branch3.log`。

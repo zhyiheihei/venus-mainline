@@ -1,14 +1,17 @@
 # 交接文档（写给下一个接手的 agent）
 
-> **最新状态（2026-12-24，里程碑 M11）：宿主音频打通（LPASS/Bolero/WCD9385/双 CS35L41）**
-> `card 0 [X11]: sm8250 - Xiaomi Mi 11`，UCM2 `HiFi`/`Speaker`/`Mic1`， `aplay -D hw:0,0` 与声学回环
-> （1kHz amp 230.8 vs 基线 0）已验证。当前 fleet 闭包
-> `8kzrbghrl4cvr3c6ndsngs5hk3w4sf9r-nixos-system-venus-27.05pre1143916.23bf3288d87f`（内核 7.3.11），
-> boot.img md5 `0e09ba21411601b150c21c7ad8c8eee0`。细节见 `docs/milestones.md` 的 M7–M11。
+> **最新状态（2026-12-24，里程碑 M12）：上游 omnipha 7.3.8 + 音频单元复刻**
+> 内核源已换为 `omnipha/linux-qualcomm-sm8350`（Linux 7.3.8，rev `57cdeee`，分支 `experiment/omnipha-upstream`）。
+> 当前 fleet 闭包 `y9vzgpm8j81wd83q8fhvpr3vcdf3vqpi-nixos-system-venus-27.05pre1143916.23bf3288d87f`，
+> boot.img md5 `1ad73f02d1f26502f06e05d818a58bbf`。重启后实测：`systemctl --failed`=0；
+> adsp/modem/slpi running；`card 0 [X11]: sm8250 - Xiaomi Mi 11`；UCM HiFi、`aplay -D hw:0,0`、
+> `arecord -D hw:0,2` 均 rc=0；声学回环 rec1f ch0 1kHz amp=250.4 vs 基线 0.1；WiFi 5300/`moli-1004-backup`。
+> 细节见 `docs/milestones.md` 的 M7–M12。
 >
 > **近期里程碑**：M7（11-22）boot.img 进闭包、激活自动写槽；M8（12-01）策略路由；
 > M9（12-10）6 GiB 加密 swap `sda29` + 一次 fastboot 恢复；M10（12-24）Venus 硬编；
-> M11（12-24）宿主音频 + UCM2。
+> M11（12-24）旧 7.3.11 宿主音频 + UCM2（对照）；M12（12-24）上游 7.3.8 音频复刻。
+> 用户决定：旧 USB peripheral/串口路径不再维护（串口只作 WiFi 未通前的渠道），USB 跟上游 OTG 走。
 > 当前设备跑 fleet 系统，**SSH 端口 2222**：`ssh -p 2222 root@192.168.0.68`。
 > 回滚目标 `/nix/persistent/boot-milestone.img`：md5 `b88768186beb06eb924695ff7e9123d1`，
 > 对应闭包 `y7qa61hf7vnizzrr1aick1lkp63mk8y0-nixos-system-venus-26.11.20260914.efe6f07`。

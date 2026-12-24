@@ -23,7 +23,17 @@ let
       -I ${linux.patchedSrc}/arch/arm64/boot/dts \
       -I ${linux.patchedSrc}/arch/arm64/boot/dts/qcom \
       -o venus.dts "$src"
+    # 上游 DTS 面向 stock dtb#0 混合路径，写的是 qcom,board-id = <0 0>；
+    # venus ABL 对 boot.img 内嵌 DTB 要求真实板型 board-id <0x10008 0>，
+    # 否则直接落回 fastboot（7.3.11 旧 DTS 也用该值）。
+    sed -i 's/qcom,board-id = <0x0 0x0>;/qcom,board-id = <0x10008 0x0>;/' venus.dts
+    # sm8350.dtsi 的 sound 默认 disabled，上游板级 DTS 没显式打开（其混合 DTB 脚本
+    # 在生成时补），独立 DTB 路径要在 &sound 的 model 后补 status = okay。
+    sed -i 's/model = "Xiaomi Mi 11";/model = "Xiaomi Mi 11";\n\tstatus = "okay";/' venus.dts
     dtc -I dts -O dtb -o $out venus.dts
+    # 上游 DTS 的 /chosen/bootargs 带 oops=panic 等调试参数且没有 init=/root=；
+    # 我们的 cmdline 由 boot.img 头传入，去掉 DT bootargs 以免覆盖。
+    fdtput -d $out /chosen bootargs
   '';
 
   # cmdline 与 tools/boot-img.sh 的 --from-kernel-params 分支逐字对应：

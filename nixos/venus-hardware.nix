@@ -18,6 +18,14 @@ let
     if hasLocalFirmware then ''
       mkdir -p $out/lib/firmware
       cp -r ${./firmware}/. $out/lib/firmware/
+      chmod -R u+w $out/lib/firmware
+      mkdir -p $out/lib/firmware/qcom/sm8350
+      for f in adsp modem ipa_fws; do
+        for x in $out/lib/firmware/qcom/sm8350/xiaomi/venus/$f.*; do
+          [ -e "$x" ] && ln -sf "xiaomi/venus/$(basename "$x")" "$out/lib/firmware/qcom/sm8350/$(basename "$x")"
+        done
+      done
+      ln -sf ../a660_zap.mdt $out/lib/firmware/qcom/sm8350/a660_zap.mbn
     '' else ''
       mkdir -p $out/lib/firmware
     ''
@@ -240,9 +248,7 @@ in
     "vfat"
   ];
 
-  boot.blacklistedKernelModules = [
-    "pmic_glink_altmode"
-  ];
+  boot.blacklistedKernelModules = [ ];
   systemd.services.venus-rtc-restore = {
     description = "Restore system clock from hardware RTC";
     wantedBy = [ "multi-user.target" ];
@@ -483,6 +489,98 @@ in
       ${venusGadget}
       ${config.systemd.package}/bin/systemctl reset-failed venus-serial.service 2>/dev/null || true
       venus_usb_log "stage-2 noop cfgfs=$([ -d /sys/kernel/config/usb_gadget ] && echo yes || echo no) gadgets=[$(ls /sys/kernel/config/usb_gadget 2>/dev/null | tr '\n' ' ')] udc=[$(cat /sys/class/udc/*/state 2>/dev/null | tr '\n' ' ')] ttyGS0=$([ -c /dev/ttyGS0 ] && echo yes || echo no) usb0=$([ -d /sys/class/net/usb0 ] && echo yes || echo no)"
+    '';
+  };
+
+  systemd.services.venus-firmware-stage = {
+    description = "venus: stage ADSP/SLPI firmware from read-only modem_b";
+    wantedBy = [ "sysinit.target" ];
+    before = [ "systemd-modules-load.service" "systemd-udev-trigger.service" ];
+    unitConfig.DefaultDependencies = false;
+    path = with pkgs; [ util-linux coreutils ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      mkdir -p /lib/firmware/qcom/sm8350
+      i=0
+      while [ ! -b /dev/disk/by-partlabel/modem_b ] && [ "$i" -lt 40 ]; do
+        sleep 0.25
+        i=$((i + 1))
+      done
+      [ -b /dev/disk/by-partlabel/modem_b ] || exit 0
+      mkdir -p /run/venus-modem
+      mount -o ro /dev/disk/by-partlabel/modem_b /run/venus-modem || exit 0
+      for pat in "adsp.*" "adsr.jsn" "adspua.jsn" "slpi.*" "slpir.jsn" "slpius.jsn"; do
+        for f in /run/venus-modem/image/$pat; do
+          [ -e "$f" ] && cp -f "$f" /lib/firmware/qcom/sm8350/
+        done
+      done
+      umount /run/venus-modem || true
+    '';
+  };
+
+  systemd.services.venus-adsp-usb-recover = {
+    description = "venus: recover USB gadget after ADSP charger_pd startup";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "venus-remoteproc.service" ];
+    path = with pkgs; [ util-linux coreutils iproute2 ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      sleep 5
+      mkdir -p /sys/kernel/config
+      mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config 2>/dev/null || true
+      UDC_FILE=/sys/kernel/config/usb_gadget/venus/UDC
+      DWC3_DRV=/sys/bus/platform/drivers/dwc3
+      [ -w "$UDC_FILE" ] && echo "" > "$UDC_FILE" 2>/dev/null || true
+      [ -e "$DWC3_DRV/a600000.usb" ] || exit 0
+      echo a600000.usb > "$DWC3_DRV/unbind" || true
+      sleep 1
+      echo a600000.usb > "$DWC3_DRV/bind" || true
+      i=0
+      while [ ! -e /sys/class/udc/a600000.usb ] && [ "$i" -lt 20 ]; do
+        sleep 1
+        i=$((i + 1))
+      done
+      [ -w "$UDC_FILE" ] && echo a600000.usb > "$UDC_FILE" 2>/dev/null || true
+    '';
+  };
+
+  systemd.services.venus-remoteproc = {
+    description = "venus: boot ADSP and SLPI remoteprocs";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "venus-firmware-stage.service" "systemd-udev-trigger.service" "systemd-modules-load.service" ];
+    path = with pkgs; [ kmod util-linux coreutils ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      modprobe qcom_q6v5_pas 2>/dev/null || true
+      i=0
+      adsp=""
+      slpi=""
+      while [ "$i" -lt 40 ]; do
+        adsp=""
+        slpi=""
+        for r in /sys/class/remoteproc/remoteproc*; do
+          [ -r "$r/name" ] || continue
+          case "$(cat "$r/name")" in
+            adsp) adsp="$r" ;;
+            slpi) slpi="$r" ;;
+          esac
+        done
+        [ -n "$adsp" ] && [ -n "$slpi" ] && break
+        sleep 0.25
+        i=$((i + 1))
+      done
+      for r in $adsp $slpi; do
+        [ "$(cat "$r/state" 2>/dev/null)" = "running" ] || echo start > "$r/state" 2>/dev/null || true
+      done
     '';
   };
 
@@ -893,7 +991,7 @@ in
     "drm_exec" "drm_gpuvm" "gpu-sched" "mdt_loader" "ubwc_config"
     "dm-mod"
   ];
-  boot.kernelModules = lib.mkAfter [ "msm" "panel-xiaomi-venus-k2" "system_heap" "qcom-iris" ];
+  boot.kernelModules = lib.mkAfter [ "msm" "panel-xiaomi-venus-38-08-0a" "system_heap" "qcom-iris" ];
 
   hardware.graphics = {
     enable = true;

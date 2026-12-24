@@ -74,7 +74,7 @@ in
   # secure non-pixel 上下文与编码器参数适配，源码改动见 kernel/venus/patches）。
   boot.kernelModules = lib.mkForce [
     "msm"
-    "panel-xiaomi-venus-k2"
+    "panel-xiaomi-venus-38-08-0a"
     "qcom-iris"
     "system_heap"
     "ipa"

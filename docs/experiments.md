@@ -334,3 +334,13 @@ L3 成立（闭包 `3mfcjjfp…`，`Loaded GMU firmware v3.1.8`、`wlan0 UP 192.
 | 验证 | `card 0 [X11]: sm8250 - Xiaomi Mi 11`；双 CS35L41 与 WCD9385 probe；UCM `HiFi` + `Speaker`/`Mic1`；`aplay -D hw:0,0` rc=0；声学回环 rec1 ch0 1kHz amp 230.8 vs 基线 0（rms 149.9 vs 5.5） |
 | 日志位置 | `~/.cache/ai-agent/audio-verify1.log`、`audio-play2.log`、`audio-loop2.log`；设备 `/nix/persistent/audio-test/` |
 | 已知遗留 | 启动期 `wcd938x_codec` MBHC `ASoC error (-16)`/`adc timeout`/阻抗检测报错；顶麦通道 rec1 ch1 为 0；下一步转 `experiment/omnipha-upstream` 上游树 |
+
+## M12（2026-12-24）：上游 omnipha 7.3.8 的音频单元复刻
+
+| 项 | 值 |
+|---|---|
+| 唯一变量 | 内核源换为 `omnipha/linux-qualcomm-sm8350` 7.3.8（rev `57cdeee`）+ 上游 DTS/config；NixOS 侧适配 board-id/sound/固件 stage/remoteproc |
+| 闭包 / 镜像 | `y9vzgpm8j81wd83q8fhvpr3vcdf3vqpi-nixos-system-venus-27.05pre1143916.23bf3288d87f` / boot.img `1ad73f02d1f26502f06e05d818a58bbf`（41,406,464 B，两槽读回校验一致） |
+| 验证 | 重启后 7.3.8，`systemctl --failed`=0；adsp/modem/slpi running；`card 0 [X11]`；UCM HiFi rc=0；aplay/arecord rc=0；回环 rec1f ch0 1kHz amp=250.4 vs 基线 0.1；WiFi 5300/SSID `moli-1004-backup` |
+| 日志位置 | `~/.cache/ai-agent/final-verify.txt`、`audio-up-loop.txt`、`deploy-branch3.log`、`audio-test/rec1f.wav` |
+| 结论 | 上游 7.3.8 + NixOS 适配可启动并复刻音频单元；MBHC 启动报错、顶麦 ch1 为 0 与上游一致；旧 peripheral 串口 workaround 按用户决定不保留 |

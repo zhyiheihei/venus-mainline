@@ -1,0 +1,99 @@
+--- a/sound/soc/codecs/lpass-tx-macro.c
++++ b/sound/soc/codecs/lpass-tx-macro.c
+@@ -12,6 +12,7 @@
+ #include <sound/soc.h>
+ #include <sound/soc-dapm.h>
+ #include <sound/tlv.h>
++#include <linux/of.h>
+ #include <linux/of_clk.h>
+ #include <linux/clk-provider.h>
+ 
+@@ -31,6 +32,7 @@
+ #define CDC_TX_TOP_CSR_TOP_CFG0		(0x0080)
+ #define CDC_TX_TOP_CSR_ANC_CFG		(0x0084)
+ #define CDC_TX_TOP_CSR_SWR_CTRL		(0x0088)
++#define CDC_TX_TOP_CSR_SWR_CTRL_EN_MASK	BIT(0)
+ #define CDC_TX_TOP_CSR_FREQ_MCLK	(0x0090)
+ #define CDC_TX_TOP_CSR_DEBUG_BUS	(0x0094)
+ #define CDC_TX_TOP_CSR_DEBUG_EN		(0x0098)
+@@ -47,11 +49,14 @@
+ #define CDC_TX_TOP_CSR_SWR_DMIC3_CTL	(0x00CC)
+ #define CDC_TX_TOP_CSR_SWR_AMIC0_CTL	(0x00D0)
+ #define CDC_TX_TOP_CSR_SWR_AMIC1_CTL	(0x00D4)
++#define CDC_TX_SWR_AMIC_CLK_SEL_MASK	GENMASK(3, 1)
++#define CDC_TX_SWR_AMIC_CLK_DIV_16	0x0C
+ #define CDC_TX_INP_MUX_ADC_MUXn_CFG0(n)	(0x0100 + 0x8 * n)
+ #define CDC_TX_MACRO_SWR_MIC_MUX_SEL_MASK GENMASK(3, 0)
+ #define CDC_TX_MACRO_DMIC_MUX_SEL_MASK GENMASK(7, 4)
+ #define CDC_TX_INP_MUX_ADC_MUX0_CFG0	(0x0100)
+ #define CDC_TX_INP_MUX_ADC_MUXn_CFG1(n)	(0x0104 + 0x8 * n)
++#define CDC_TX_ADC_MUX_SEL_MASK		GENMASK(1, 0)
+ #define CDC_TX_INP_MUX_ADC_MUX0_CFG1	(0x0104)
+ #define CDC_TX_INP_MUX_ADC_MUX1_CFG0	(0x0108)
+ #define CDC_TX_INP_MUX_ADC_MUX1_CFG1	(0x010C)
+@@ -286,6 +291,8 @@
+ 	int dec_mode[NUM_DECIMATORS];
+ 	struct lpass_macro *pds;
+ 	bool bcs_clk_en;
++	bool sm8350_swr_ctrl;
++	unsigned long swr_mic_dec_mask;
+ };
+ #define to_tx_macro(_hw) container_of(_hw, struct tx_macro, hw)
+ 
+@@ -1009,6 +1016,29 @@
+ 					0x01, 0x01);
+ 			tx->bcs_clk_en = true;
+ 		}
++		if (tx->sm8350_swr_ctrl &&
++		    ((snd_soc_component_read(component,
++				CDC_TX_INP_MUX_ADC_MUXn_CFG1(decimator)) &
++		      CDC_TX_ADC_MUX_SEL_MASK) == SWR_MIC)) {
++			int dmic;
++
++			/* SM8350 Bolero v2.0 needs TX SWR_MIC enable and dividers */
++			set_bit(decimator, &tx->swr_mic_dec_mask);
++			snd_soc_component_update_bits(component, CDC_TX_TOP_CSR_SWR_CTRL,
++						      CDC_TX_TOP_CSR_SWR_CTRL_EN_MASK,
++						      CDC_TX_TOP_CSR_SWR_CTRL_EN_MASK);
++			snd_soc_component_update_bits(component, CDC_TX_TOP_CSR_SWR_AMIC0_CTL,
++						      CDC_TX_SWR_AMIC_CLK_SEL_MASK,
++						      CDC_TX_SWR_AMIC_CLK_DIV_16);
++			snd_soc_component_update_bits(component, CDC_TX_TOP_CSR_SWR_AMIC1_CTL,
++						      CDC_TX_SWR_AMIC_CLK_SEL_MASK,
++						      CDC_TX_SWR_AMIC_CLK_DIV_16);
++			for (dmic = 0; dmic < 4; dmic++)
++				snd_soc_component_update_bits(component,
++							      CDC_TX_TOP_CSR_SWR_DMICn_CTL(dmic),
++							      CDC_TX_SWR_DMIC_CLK_SEL_MASK,
++							      CDC_TX_SWR_MIC_CLK_DEFAULT);
++		}
+ 		break;
+ 	case SND_SOC_DAPM_PRE_PMD:
+ 		hpf_cut_off_freq =
+@@ -1047,6 +1077,11 @@
+ 			}
+ 		}
+ 		cancel_delayed_work_sync(&tx->tx_mute_dwork[decimator].dwork);
++		if (tx->sm8350_swr_ctrl &&
++		    test_and_clear_bit(decimator, &tx->swr_mic_dec_mask) &&
++		    !tx->swr_mic_dec_mask)
++			snd_soc_component_update_bits(component, CDC_TX_TOP_CSR_SWR_CTRL,
++						      CDC_TX_TOP_CSR_SWR_CTRL_EN_MASK, 0);
+ 		break;
+ 	case SND_SOC_DAPM_POST_PMD:
+ 		snd_soc_component_write_field(component, tx_vol_ctl_reg,
+@@ -2290,8 +2325,12 @@
+ 		goto err;
+ 	}
+ 
+-	/* Update defaults for lpass sc7280 */
+-	if (of_device_is_compatible(np, "qcom,sc7280-lpass-tx-macro")) {
++	tx->sm8350_swr_ctrl = of_machine_is_compatible("qcom,sm8350") ||
++			      of_machine_is_compatible("qcom,lahaina");
++
++	/* Update defaults for lpass sc7280 (not SM8350 Bolero v2.0) */
++	if (!tx->sm8350_swr_ctrl &&
++	    of_device_is_compatible(np, "qcom,sc7280-lpass-tx-macro")) {
+ 		for (reg = 0; reg < ARRAY_SIZE(tx_defaults); reg++) {
+ 			switch (tx_defaults[reg].reg) {
+ 			case CDC_TX_TOP_CSR_SWR_AMIC0_CTL:

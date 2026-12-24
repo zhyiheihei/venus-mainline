@@ -1801,6 +1801,7 @@
 &sound {
 	compatible = "qcom,sm8250-sndcard";
 	model = "Xiaomi Mi 11";
+	status = "okay";
 	pinctrl-names = "default", "sleep";
 	pinctrl-0 = <&tert_mi2s_active>;
 	pinctrl-1 = <&tert_mi2s_sleep>;

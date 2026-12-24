@@ -2,17 +2,20 @@
 
 小米 11（venus / SM8350）的 standalone NixOS，同时以 `nixosModules.venus` 供 nixos-config 的 fleet 主机使用。目标是系统跑通、WiFi 可用、串口可用、日志里不留异常。
 
-## 当前状态（2026-12-24，里程碑 M10：Venus 硬编 + reDroid）
+## 当前状态（2026-12-24，里程碑 M11：宿主音频 / UCM2）
 
-设备当前运行 fleet 闭包 `fjhbri89kd9xcx9nq988n71xvrfn5kcm-nixos-system-venus-27.05pre1143916.23bf3288d87f`
-（内核 7.3.11），boot.img md5 `8e6a22c92f04e3407ea99cc778431434`；`/nix` 已扩到整盘（229G），
+设备当前运行 fleet 闭包 `8kzrbghrl4cvr3c6ndsngs5hk3w4sf9r-nixos-system-venus-27.05pre1143916.23bf3288d87f`
+（内核 7.3.11），boot.img md5 `0e09ba21411601b150c21c7ad8c8eee0`；`/nix` 已扩到整盘（229G），
 另有 6 GiB 加密 swap `sda29`（M9）。
 
 能力：tmpfs `/` + btrfs `/nix`、WiFi、USB 串口、Adreno 660 GPU（M6）、modem（M8）、
-Venus H.264 硬编 + reDroid 容器（M10）。详情与证据见 `docs/milestones.md`。
+Venus H.264 硬编 + reDroid 容器（M10）、LPASS/Bolero/WCD9385/双 CS35L41 宿主音频与 UCM2（M11）。
+详情与证据见 `docs/milestones.md`。
 
-reDroid 硬件缺口（尚未做）：音频（无声卡）、相机、传感器；触觉/NFC/蓝牙只到宿主机内核，
-未透传容器；VAAPI 驱动仅 32 位，解码/HEVC/录制未验证。
+reDroid 硬件缺口（尚未做）：容器音频、相机、传感器；触觉/NFC 只到宿主机内核，
+未透传容器；蓝牙音频未验证；VAAPI 驱动仅 32 位，解码/HEVC/录制未验证。
+下一步：独立分支 `experiment/omnipha-upstream`，以 `omnipha/linux-qualcomm-sm8350`
+作为上游内核源，本仓库只保留 NixOS 适配。
 
 **两条调试通道**：WiFi SSH `root@192.168.0.68`（fleet 2222 / standalone 22）+ 串口
 `tools/serial.sh`（备用，root shell 需在 ttyGS0 上输密码；`venus` 用户可无密码 sudo）。
@@ -63,6 +66,13 @@ M7 起部署不再需要 fastboot：闭包自带 `venus-boot.img`，激活时 `v
     `${./kernel-config}` 这类路径会把整棵 flake 源码树的哈希带进内核，于是任何提交都重编内核、
     boot.img 跟着变、又得刷机（2026-11-21 实证）。现在统一走 `nixos/linux-source.nix`
     （filterSource + writeText）。新增内核输入时照此办理。
+13. **fleet 的 `nixpkgs.overlays` 在板级模块里不生效**：nixos-config 的 `nixosConfigurations` 用
+    `_module.args.pkgs = lib.mkForce pkgs` 直接固定 pkgs，不走 nixpkgs overlay 求值。给 venus
+    加 UCM2 这类需要补包内容的配置，用 `environment.etc."alsa/ucm2"` 构造合并树 +
+    `environment.sessionVariables.ALSA_CONFIG_UCM2 = "/etc/alsa/ucm2"`，不要再写 `nixpkgs.overlays`。
+    另：`alsaucm` 的选 verb/设备状态只在单次进程内有效，必须
+    `alsaucm -c 0 reset` 后在**同一条命令**里 `set _verb HiFi set _enadev Speaker set _enadev Mic1`；
+    分多次进程调用会丢掉前面的 verb/设备选择。
 
 ## 0. 范围
 

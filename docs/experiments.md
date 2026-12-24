@@ -324,3 +324,13 @@ L3 成立（闭包 `3mfcjjfp…`，`Loaded GMU firmware v3.1.8`、`wlan0 UP 192.
 | 已知限制 | `scrcpy --record` / `screenrecord` 写 MP4 缺独立 CSD 失败；VAAPI 仅 32 位；解码/HEVC 未验证 |
 
 证据与完整表格见 `docs/milestones.md` M10 与提交 `0252569`。
+
+## M11（2026-12-24）：LPASS/Bolero/WCD9385/双 CS35L41 音频
+
+| 项 | 值 |
+|---|---|
+| 唯一变量 | 内核补丁 0006-0009（lpass macros/swr、cs35l41 重试、tx-macro SWR_MIC、sm8250 双 amp）+ 板级 DTS 音频节点 + UCM2 |
+| 闭包 / 镜像 | `8kzrbghrl4cvr3c6ndsngs5hk3w4sf9r-nixos-system-venus-27.05pre1143916.23bf3288d87f` / boot.img `0e09ba21411601b150c21c7ad8c8eee0`（41,410,560 B，两槽均写并读回校验） |
+| 验证 | `card 0 [X11]: sm8250 - Xiaomi Mi 11`；双 CS35L41 与 WCD9385 probe；UCM `HiFi` + `Speaker`/`Mic1`；`aplay -D hw:0,0` rc=0；声学回环 rec1 ch0 1kHz amp 230.8 vs 基线 0（rms 149.9 vs 5.5） |
+| 日志位置 | `~/.cache/ai-agent/audio-verify1.log`、`audio-play2.log`、`audio-loop2.log`；设备 `/nix/persistent/audio-test/` |
+| 已知遗留 | 启动期 `wcd938x_codec` MBHC `ASoC error (-16)`/`adc timeout`/阻抗检测报错；顶麦通道 rec1 ch1 为 0；下一步转 `experiment/omnipha-upstream` 上游树 |

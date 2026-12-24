@@ -546,6 +546,41 @@ fb 里 `getvar all` 显示 `current-slot:a`、`slot-unbootable:a:yes`、`slot-re
 | 驱动 | `/nix/store/4xa2nrxmlbbi901sa2mdxq41rlqnhhsr-venus-vaapi-driver-0.12.0/lib/dri/venus_drv_video.so` md5 `126cf10d35900ccb442873fd75d76c2c` |
 | 系统 | `systemctl --failed` 空；`venus-boot-sync.log` 显示 `boot_a/boot_b already 8e6a22c9…` |
 
-**已知限制**：实时 scrcpy 镜像可用；`scrcpy --record` / `screenrecord` 写 MP4 会因
+**已知限制**：实时 scrcpy 镜像可用；`scrcpy --record` / `screenrecord` 写 MP4 因
 `RedroidAVCEnc` 不单独输出 CSD（`The first video packet is not a config packet`）失败，
 但底层 H.264 码流本身正常。
+
+## M11（2026-12-24）：LPASS / Bolero / WCD9385 / 双 CS35L41 音频（宿主 UCM2）
+
+**能力**：`/proc/asound/cards` 出现 `card 0: X11 [Xiaomi Mi 11]: sm8250 - Xiaomi Mi 11`；
+ADSP APR 音频服务、Bolero rx/tx/va macro、SWR1/SWR2、WCD9385 与双 CS35L41 全部 probe；
+UCM2 配置随闭包落到 `/etc/alsa/ucm2`，`ALSA_CONFIG_UCM2` 走会话环境。
+
+**关键改动**
+
+- `kernel/venus/patches/0006..0009`（取自 `omnipha/linux-qualcomm-sm8350`）：
+  - `sm8350.dtsi` 增加 rxmacro/txmacro/vamacro/lpass_audiocc、swr1/swr2、
+    lpass_tlmm SWR/DMIC pinctrl 与 `sound` 占位；
+  - `cs35l41.c` 对复位释放时的 transient I2C 读错误用 `read_poll_timeout(regmap_read)` 重试；
+  - `lpass-tx-macro.c` 为 SM8350 Bolero v2.0 打开 TX SWR_MIC divider / enable 位；
+  - `sm8250.c` 为 `TERTIARY_MI2S_RX` 上的两颗 CS35L41 设置 SCLK、fmt 与 RX slot 映射。
+  另外 DTS 板级节点（wcd938x、双 CS35L41、tert_mi2s、&sound、&q6afedai、lpass_tlmm/&
+  macro/swr）与 `kernel-config` 的 `SND_SOC_SM8250`/LPASS macros/`SOUNDWIRE_QCOM`/`alsa-utils`
+  已随 `1df9dd1` 落地，`&sound` 的 `status = "okay"` 与 UCM 环境在后续提交补齐。
+- `nixos/alsa-ucm/Qualcomm/sm8250/Xiaomi-Mi-11/{Xiaomi-Mi-11.conf,HiFi.conf}`：上游 UCM2 profile。
+- `nixos/venus-hardware.nix`：`environment.etc."alsa/ucm2"` 生成合并 UCM2 树（symlink 其余默认目录+本板文件），
+  `environment.sessionVariables.ALSA_CONFIG_UCM2 = "/etc/alsa/ucm2"`；不通过 `nixpkgs.overlays`（fleet 强制
+  `_module.args.pkgs`，overlay 不生效）。
+
+**验证（2026-12-24，闭包 `8kzrbghrl4cvr3c6ndsngs5hk3w4sf9r-…`，boot.img md5 `0e09ba21411601b150c21c7ad8c8eee0`）**
+
+| 项 | 证据 |
+|---|---|
+| 声卡 / APD | `card 0 [X11]: sm8250 - Xiaomi Mi 11`；`pcmC0D0p/1p/2p`, `pcmC0D0c/1c/2c`；ADSP `running` |
+| 编解码 probe | `cs35l41 3-0040/3-0042: Cirrus Logic CS35L41 (35a40), Revision: B2`；`wcd938x_codec` 绑定 SWR1 `sdw:2:...:00:4`/SWR2 `sdw:3:...:00:3`；`Xiaomi Mi 11 Headset Jack` input |
+| UCM2 | `alsaucm -c 0 list _verbs` = `HiFi`；`alsaucm -c 0 set _verb HiFi set _enadev Speaker set _enadev Mic1` rc=0 |
+| 播放/录音 | `aplay -D hw:0,0 tone.wav` rc=0；`arecord -D hw:0,2 -f S16_LE -r 48000 -c 2 -d 2 rec0/1.wav` rc=0 |
+| 声学回环 | 基线 rec0 ch0 1kHz amp=0（rms 5.5）；边播 1kHz 边录 rec1 ch0 1kHz amp=230.8（rms 149.9）—— 底扬→底麦实测通路成立（rec1 ch1 仍为 0，顶麦通道待排查） |
+| 系统 | 设备重启后 `/run/booted-system` = 新闭包，7.3.11；`systemctl --failed` 仅历史 `venus-rtc-*` |
+
+**已知遗留**：`wcd938x_codec` 启动时 MBHC/阻抗检测打印大量 `ASoC error (-16)` / `adc timeout` / `Impedance detect ramp error`（不影响播放/录音）；顶扬/顶麦的独立回环尚未验证。下一步在 `experiment/omnipha-upstream` 分支以 `omnipha/linux-qualcomm-sm8350` 作为上游内核源重做整机硬件接入，本分支保留作对照。

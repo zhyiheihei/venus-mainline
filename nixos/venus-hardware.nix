@@ -899,6 +899,20 @@ in
     enable = true;
     extraPackages = [ pkgs.mesa ];
   };
+  environment.systemPackages = [ pkgs.alsa-utils ];
+  environment.sessionVariables.ALSA_CONFIG_UCM2 = "/etc/alsa/ucm2";
+  environment.etc."alsa/ucm2".source = pkgs.runCommand "venus-alsa-ucm2" { } ''
+    mkdir -p $out/Qualcomm/sm8250 $out/conf.d/sm8250
+    for entry in ${pkgs.alsa-ucm-conf}/share/alsa/ucm2/*; do
+      name=$(basename "$entry")
+      case "$name" in
+        Qualcomm|conf.d) continue ;;
+      esac
+      ln -s "$entry" "$out/$name"
+    done
+    ln -s ${./alsa-ucm}/Qualcomm/sm8250/Xiaomi-Mi-11 $out/Qualcomm/sm8250/Xiaomi-Mi-11
+    ln -s ../../Qualcomm/sm8250/Xiaomi-Mi-11/Xiaomi-Mi-11.conf "$out/conf.d/sm8250/Xiaomi Mi 11.conf"
+  '';
   hardware.firmware = [ venusFirmware venusVpuFirmware ]
     ++ lib.optionals (!hasLocalFirmware) [ pkgs.linux-firmware ];
 

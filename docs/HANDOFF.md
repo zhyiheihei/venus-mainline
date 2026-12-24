@@ -1,13 +1,14 @@
 # 交接文档（写给下一个接手的 agent）
 
-> **最新状态（2026-12-24，里程碑 M10）：Venus H.264 硬编接入 reDroid** ——
-> `OMX.redroid.h264.encoder` 走 SM8350 VPU（`qcom-iris` + 小米签名 `qcom/vpu/vpu20_4v.mbn`），
-> scrcpy 720×1280@60 实时镜像 rc=0。当前 fleet 闭包
-> `fjhbri89kd9xcx9nq988n71xvrfn5kcm-nixos-system-venus-27.05pre1143916.23bf3288d87f`（内核 7.3.11），
-> boot.img md5 `8e6a22c92f04e3407ea99cc778431434`。细节见 `docs/milestones.md` 的 M7–M10。
+> **最新状态（2026-12-24，里程碑 M11）：宿主音频打通（LPASS/Bolero/WCD9385/双 CS35L41）**
+> `card 0 [X11]: sm8250 - Xiaomi Mi 11`，UCM2 `HiFi`/`Speaker`/`Mic1`， `aplay -D hw:0,0` 与声学回环
+> （1kHz amp 230.8 vs 基线 0）已验证。当前 fleet 闭包
+> `8kzrbghrl4cvr3c6ndsngs5hk3w4sf9r-nixos-system-venus-27.05pre1143916.23bf3288d87f`（内核 7.3.11），
+> boot.img md5 `0e09ba21411601b150c21c7ad8c8eee0`。细节见 `docs/milestones.md` 的 M7–M11。
 >
 > **近期里程碑**：M7（11-22）boot.img 进闭包、激活自动写槽；M8（12-01）策略路由；
-> M9（12-10）6 GiB 加密 swap `sda29` + 一次 fastboot 恢复；M10（12-24）Venus 硬编。
+> M9（12-10）6 GiB 加密 swap `sda29` + 一次 fastboot 恢复；M10（12-24）Venus 硬编；
+> M11（12-24）宿主音频 + UCM2。
 > 当前设备跑 fleet 系统，**SSH 端口 2222**：`ssh -p 2222 root@192.168.0.68`。
 > 回滚目标 `/nix/persistent/boot-milestone.img`：md5 `b88768186beb06eb924695ff7e9123d1`，
 > 对应闭包 `y7qa61hf7vnizzrr1aick1lkp63mk8y0-nixos-system-venus-26.11.20260914.efe6f07`。

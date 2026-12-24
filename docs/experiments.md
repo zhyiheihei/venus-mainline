@@ -354,3 +354,13 @@ L3 成立（闭包 `3mfcjjfp…`，`Loaded GMU firmware v3.1.8`、`wlan0 UP 192.
 | 验证 | BT public-addr Powered yes；GNSS qmicli standalone；sensors 枚举 accel/gyro/mag/ALS/pressure，accel stream 5 帧；Goodix/TEE/触感/IR/NFC/相机 video0-16+/battmgr/UCSI 节点均在；音频/WiFi/三 remoteproc 回归通过 |
 | 已知遗留 | ALS stream 触发 SLPI `SNS_SEE_I_*` 崩溃（疑 vendor sensor config v4 与 persist registry v6 不匹配）；iio-sensor-proxy claim light SEGV；压力 live stream 未在稳定窗口验证；并发 colmena 把 /run/current-system 切到 897f（booted 仍 91s6） |
 | 日志位置 | `~/.cache/ai-agent/batch-verify1.txt`、`batch-verify2.txt`、`sensor-verify2.txt`、`sensor-test2.txt`、`cam-topo2.txt` |
+
+## M17（2026-12-25）：启用 `&iris` DTB 并验证 V4L2 硬件解码
+
+| 项 | 值 |
+|---|---|
+| 唯一变量 | DTB 补 `&iris { firmware-name = "qcom/vpu/vpu20_4v.mbn"; status = "okay"; }`，然后重启 |
+| 闭包 / 镜像 | `7fjpkw14qd7aw90qqskqmvvvww3aap98-nixos-system-venus-27.05pre1143916.23bf3288d87f` / boot.img `ec6405a8ee630030172775d567d88820`（41,431,040 B，双槽读回校验） |
+| 验证 | 重启后 `Iris Decoder` `/dev/video0`、`Iris Encoder` `/dev/video1`；`v4l2-ctl -d /dev/video0 --stream-mmap=4 --stream-out-mmap=4 --stream-from=testsrc.h264 --stream-to=out.nv12 --stream-count=5` rc=0，5 帧 6,912,000 B，亮度 MSE=0；相机节点变 `video2..18` |
+| 结论 | 宿主 V4L2 硬件解码可用；reDroid 官方镜像 `libOmxCore.so` 只含 `OMX.redroid.h264.encoder`，无解码组件且闭源，无法只加 `media_codecs.xml` 解码条目；需单独实现 OMX/Codec2 硬解组件 |
+| 遗留 | 流结束时 `error in etb done` 日志；reDroid 硬件解码组件未实现（需 Codec2/OMX 开发，或参考 `fogelmanjg/redroid-hwenc`） |

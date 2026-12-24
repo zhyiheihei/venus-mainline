@@ -2,25 +2,29 @@
 
 小米 11（venus / SM8350）的 standalone NixOS，同时以 `nixosModules.venus` 供 nixos-config 的 fleet 主机使用。目标是系统跑通、WiFi 可用、串口可用、日志里不留异常。
 
-## 当前状态（2026-12-25，里程碑 M13：批量接入上游 omnipha 7.3.8 已验证配置）
+## 当前状态（2026-12-25，里程碑 M17：上游 7.3.8 + `&iris` 启用，V4L2 硬解验证）
 
 当前工作分支 `experiment/omnipha-upstream`：内核源 `omnipha/linux-qualcomm-sm8350`
 （Linux 7.3.8，rev `57cdeee3146d2d67f95f132c4e6d30f9e89a5bc7`），本仓库只保留 NixOS 适配。
-M13 闭包 `91s6cmrspzv58d8lk2znhymk4kis3w4s-nixos-system-venus-27.05pre1143916.23bf3288d87f`，
-boot.img md5 `be265b98ef826297d98f42485e105759`；`/nix` 整盘 229G，另有 6 GiB 加密 swap `sda29`（M9）。
+M17 闭包 `7fjpkw14qd7aw90qqskqmvvvww3aap98-nixos-system-venus-27.05pre1143916.23bf3288d87f`，
+boot.img md5 `ec6405a8ee630030172775d567d88820`；`/nix` 整盘 229G，另有 6 GiB 加密 swap `sda29`（M9）。
 
-能力（本轮实测）：WiFi、面板 + `stmfts_spi` 触摸、Adreno 660、modem、ADSP/SLPI remoteproc、
-音频 + UCM2（`card 0 [X11]`）、蓝牙（生成 public-addr 并上电）、GNSS（qmicli standalone）、
-SLPI sensors（`venus-ssc-probe --list` 枚举 accel/gyro/mag/ALS/pressure，accel stream 5 帧）、
-Goodix FP/TEE、aw8695 触感、IR（lirc0/rc0）、NFC（nfc0）、相机（media0 + video0..16 + ov13b10）、
-qcom-battmgr/UCSI。
+能力（实测）：WiFi、面板 + `stmfts_spi` 触摸、Adreno 660（Turnip Vulkan ICD 已暴露给 reDroid）、
+modem、ADSP/SLPI remoteproc、音频 + UCM2（`card 0 [X11]`）、蓝牙（public-addr 上电）、GNSS（qmicli standalone）、
+SLPI sensors（accel stream 已验证；ALS 仍有 vendor/persist version 不匹配问题）、Goodix FP/TEE、aw8695 触感、
+IR（lirc0/rc0）、NFC（nfc0）、相机（`media0` + `video2..18` + ov13b10）、qcom-battmgr/UCSI。
+Venus VPU：`&iris` 已启用（`qcom/vpu/vpu20_4v.mbn`），`/dev/video0` = Iris Decoder、`/dev/video1` = Iris Encoder，
+V4L2 H.264 解码 1280×720 5 帧亮度 MSE=0 已验证。`/dev/video0,1` 现为 iris（相机在 video2..18）。
 
-已知遗留：ALS stream 触发 SLPI `SNS_SEE_I_*` 崩溃（vendor sensor config version=4 vs persist registry version=6？）；
-iio-sensor-proxy claim light SEGV（PR #117 的 early-claim 补丁未接入）；压力 live stream 未稳定复验。
-并发提示：验证中途另一条全局 colmena apply 把 `/run/current-system` 切到 `897fvvd…` 并替换了
-`/etc/systemd/system` 单元链接（booted 仍 91s6）；并发 apply 结束后需重部署本分支闭包再复验。
-下一步：修复 sensor blob/ALS，接入 PR #117 的 iio-sensor-proxy 补丁，完成剩余硬件回归。旧 USB peripheral/串口 workaround 不再保留
-（串口只作 WiFi 未通前渠道，用户已确认）。
+已知遗留：
+- reDroid 硬件解码：官方镜像 `libOmxCore.so` 闭源只提供 `OMX.redroid.h264.encoder`，无解码组件；
+  仅加 `media_codecs.xml` 条目不会生效，需要自建 OMX/Codec2 硬解组件（参考 `fogelmanjg/redroid-hwenc`）。
+  当前 `venus-vaapi-driver` 仍仅 32 位 armv7a，64 位 Codec2 路径还需 64 位驱动。
+- V4L2 流结束时 `qcom-iris ... error in etb done` 日志（解码输出仍正确）。
+- ALS stream 触发 SLPI `SNS_SEE_I_*` 崩溃（vendor sensor config v4 vs persist registry v6）；
+  iio-sensor-proxy claim light SEGV；压力 live stream 未稳定复验。
+旧 USB peripheral/串口 workaround 不再保留（串口只作 WiFi 未通前渠道）；不再逐个硬件单元推进，
+直接采用上游已验证配置。
 
 **两条调试通道**：WiFi SSH `root@192.168.0.68`（fleet 2222 / standalone 22）+ 串口
 `tools/serial.sh`（备用，root shell 需在 ttyGS0 上输密码；`venus` 用户可无密码 sudo）。
@@ -80,7 +84,14 @@ M7 起部署不再需要 fastboot：闭包自带 `venus-boot.img`，激活时 `v
     `venus-remoteproc` 启动它们。只靠 `firmware_class.path` 找不到 ADSP 固件时，pinctrl/LPASS 全部 deferred、
     无 soundcard。另：上游 USB 是 OTG + pmic_glink role-switch，ADSP charger_pd 启动后会断 USB，
     上游脚本用重绑 dwc3 恢复（本仓库同样的 `venus-adsp-usb-recover`）；但**串口不是需求**，不要为此回退到旧 peripheral DTS。
-15. **fleet 的 `nixpkgs.overlays` 在板级模块里不生效**：nixos-config 的 `nixosConfigurations` 用
+15. **上游 7.3.8 DTS 的 `&iris` 默认 disabled**（`sm8350.dtsi`），必须在 `nixos/boot-image.nix`
+    生成 DTS 时补 `&iris { firmware-name = "qcom/vpu/vpu20_4v.mbn"; status = "okay"; };`。
+    启用后 `/dev/video0` = Iris Decoder、`/dev/video1` = Iris Encoder，相机节点顺延到 `video2..18`；
+    因此 reDroid 卷里的 `/dev/video0,1` 现在是 iris 而非相机。
+16. **reDroid 官方镜像的硬件编解码**：32 位 `media.codec` 加载的 `libOmxCore.so` 只导出
+    `OMX.redroid.h264.encoder`（无任何 decoder 组件，而且该库闭源）；`/vendor/etc/media_codecs.xml`
+    只声明该 encoder。想给 reDroid 加硬件解码不能只改 XML，必须实现 OMX 或 Codec2 硬解组件。
+17. **fleet 的 `nixpkgs.overlays` 在板级模块里不生效**：nixos-config 的 `nixosConfigurations` 用
     `_module.args.pkgs = lib.mkForce pkgs` 直接固定 pkgs，不走 nixpkgs overlay 求值。给 venus
     加 UCM2 这类需要补包内容的配置，用 `environment.etc."alsa/ucm2"` 构造合并树 +
     `environment.sessionVariables.ALSA_CONFIG_UCM2 = "/etc/alsa/ucm2"`，不要再写 `nixpkgs.overlays`。

@@ -30,6 +30,14 @@ let
     # sm8350.dtsi 的 sound 默认 disabled，上游板级 DTS 没显式打开（其混合 DTB 脚本
     # 在生成时补），独立 DTB 路径要在 &sound 的 model 后补 status = okay。
     sed -i 's/model = "Xiaomi Mi 11";/model = "Xiaomi Mi 11";\n\tstatus = "okay";/' venus.dts
+    # 上游 sm8350.dtsi 的 iris 节点默认 disabled；打开它并指向小米签名 VPU 固件
+    # （TZ/PAS 只接受 qcom/vpu/vpu20_4v.mbn，linux-firmware 的 vpu20_p4.mbn 会被 -22 拒收）。
+    cat >> venus.dts <<'EOF'
+&iris {
+	firmware-name = "qcom/vpu/vpu20_4v.mbn";
+	status = "okay";
+};
+EOF
     dtc -I dts -O dtb -o $out venus.dts
     # 上游 DTS 的 /chosen/bootargs 带 oops=panic 等调试参数且没有 init=/root=；
     # 我们的 cmdline 由 boot.img 头传入，去掉 DT bootargs 以免覆盖。

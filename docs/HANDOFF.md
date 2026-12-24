@@ -1,22 +1,21 @@
 # 交接文档（写给下一个接手的 agent）
 
-> **最新状态（2026-12-25，里程碑 M13）：批量接入 omnipha 7.3.8 已验证硬件配置**
+> **最新状态（2026-12-25，里程碑 M17）：`&iris` 启用，宿主 V4L2 硬件解码验证**
 > 内核源 `omnipha/linux-qualcomm-sm8350`（Linux 7.3.8，rev `57cdeee`，分支 `experiment/omnipha-upstream`）。
-> M13 闭包 `91s6cmrspzv58d8lk2znhymk4kis3w4s-nixos-system-venus-27.05pre1143916.23bf3288d87f`，
-> boot.img md5 `be265b98ef826297d98f42485e105759`。实测：蓝牙 public-addr Powered yes；GNSS standalone；
-> SLPI sensors 枚举 accel/gyro/mag/ALS/pressure 且 accel stream 5 帧；Goodix/TEE、aw8695 触感、IR、NFC、
-> 相机 media0/video0..16、battmgr/UCSI 均就绪；音频/WiFi/三 remoteproc 回归通过。
-> 已知遗留：ALS stream 触发 SLPI `SNS_SEE_I_*` 崩溃（疑 vendor sensor config v4 vs persist registry v6）；
-> iio-sensor-proxy claim light SEGV；压力 live stream 未在稳定窗口验证。
-> **并发干扰**：验证中途另一条全局 colmena apply 把 `/run/current-system` 切到 `897fvvd…`（booted 仍 91s6），
-> `/etc/systemd/system` 单元链接被替换；并发 apply 结束后需重部署本分支闭包复验。
-> 细节见 `docs/milestones.md` 的 M7–M13。
+> M17 闭包 `7fjpkw14qd7aw90qqskqmvvvww3aap98-nixos-system-venus-27.05pre1143916.23bf3288d87f`，
+> boot.img md5 `ec6405a8ee630030172775d567d88820`。实测：`Iris Decoder` `/dev/video0`、`Iris Encoder` `/dev/video1`；
+> `v4l2-ctl -d /dev/video0` H.264 1280×720 5 帧解码 rc=0（亮度 MSE=0）；相机节点变 `video2..18`；
+> reDroid 官方 Android 14 镜像运行（HSR 可启动），Vulkan ICD `freedreno` 已暴露。
+> 已知遗留：reDroid 硬件解码无法仅靠 `media_codecs.xml` 条目启用（`libOmxCore.so` 闭源且只有
+> `OMX.redroid.h264.encoder`）；需 Omx/Codec2 硬解组件。V4L2 流结束有 `error in etb done` 日志。
+> ALS sensor 仍触发 SLPI 崩溃（vendor sensor config v4 vs persist registry v6）；iio-sensor-proxy SEGV。
+> 细节见 `docs/milestones.md` 的 M7–M17。
 >
-> **近期里程碑**：M7（11-22）boot.img 进闭包、激活自动写槽；M8（12-01）策略路由；
-> M9（12-10）6 GiB 加密 swap `sda29` + 一次 fastboot 恢复；M10（12-24）Venus 硬编；
-> M11（12-24）旧 7.3.11 宿主音频 + UCM2（对照）；M12（12-24）上游 7.3.8 音频复刻；
-> M13（12-25）批量蓝牙/GNSS/sensors/FP/触感/IR/NFC/相机/电源。
-> 用户决定：旧 USB peripheral/串口路径不再维护（串口只作 WiFi 未通前的渠道），USB 跟上游 OTG 走；
+> **近期里程碑**：M7（11-22）boot.img 进闭包；M8（12-01）策略路由；
+> M9（12-10）6 GiB 加密 swap `sda29`；M10（12-24）Venus 硬编；M11（12-24）旧 7.3.11 音频；
+> M12（12-24）上游 7.3.8 音频；M13（12-25）批量蓝牙/GNSS/sensors/FP/触感/IR/NFC/相机/电源；
+> M14–M16（12-25）GPU zapper/Vulkan 与官方 reDroid 镜像；M17（12-25）`&iris` 与 V4L2 解码。
+> 用户决定：旧 USB peripheral/串口路径不再维护（串口只作 WiFi 未通前渠道），USB 跟上游 OTG 走；
 > 不再逐个硬件单元推进，直接采用上游已验证配置。
 > 当前设备跑 fleet 系统，**SSH 端口 2222**：`ssh -p 2222 root@192.168.0.68`。
 > 回滚目标 `/nix/persistent/boot-milestone.img`：md5 `b88768186beb06eb924695ff7e9123d1`，

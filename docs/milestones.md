@@ -732,3 +732,25 @@ hangcheck。设备旧 `nvt1904` 镜像与本机构建缓存已清理。
   上游 iris 只有解码（VPU2 gen1，`vpu20_p4.mbn`，DTS 可覆盖 `firmware-name` 指向小米签名
   `qcom/vpu/vpu20_4v.mbn`），reDroid 侧 `venus-vaapi-driver` 已有 decode/encode 路径，
   但官方镜像 `media_codecs.xml` 目前只声明 `OMX.redroid.h264.encoder`，没有硬件解码器条目。
+
+## M17（2026-12-25）：启用 DTB `&iris` 并验证 V4L2 硬件解码
+
+- `nixos/boot-image.nix` 生成的 `venus.dts` 追加 `&iris { firmware-name = "qcom/vpu/vpu20_4v.mbn"; status = "okay"; };`
+  （上游 `sm8350.dtsi` 的 `video-codec@aa00000` 默认 disabled）。
+- 新闭包 `7fjpkw14qd7aw90qqskqmvvvww3aap98-nixos-system-venus-27.05pre1143916.23bf3288d87f`，
+  boot.img md5 `ec6405a8ee630030172775d567d88820`（41,431,040 B，`boot_b`/`boot_a` 均写并读回校验），
+  部署后重启到 7.3.8，`systemctl --failed` = 0。
+- 驱动/节点：`aa00000.video-codec` 绑定 `qcom-iris`，出现 `Iris Decoder` `/dev/video0` 与 `Iris Encoder` `/dev/video1`，
+  相机节点顺延为 `video2..video18`；`v4l2-ctl --list-formats-out` 为 H264/HEVC/VP90，CAPTURE 为 NV12/Q08C/P010/Q10C。
+- 解码验证（`/run/current-system/sw/bin/v4l2-ctl -d /dev/video0 --stream-mmap=4 --stream-out-mmap=4
+  --stream-from=testsrc.h264 --stream-to=iris-out5.nv12 --stream-count=5`，ffmpeg 生成 1280×720@30 H.264 main 2s）：
+  rc=0，输出 `6,912,000 B`（5 帧 NV12），亮度平面与 ffmpeg 解码参考逐像素 `MSE=0`（PSNR 99），全部 5 帧一致。
+  残留：流结束阶段出现 `qcom-iris aa00000.video-codec: error in etb done`（`iris_hfi_gen1_response.c` 中
+  ETB done 找不到已出队 src buffer，不影响解码结果；需后续按真实应用流复测/清理）。
+- reDroid 硬件解码阻塞：官方 `redroid/redroid:14.0.0-latest` 的 `media.codec`（32 位）只加载由红色
+  `libOmxCore.so` 提供的 `OMX.redroid.h264.encoder`；`libOmxCore.so` 由厂商预编译闭源，不含任何解码组件，
+  因此不能仅靠向 `media_codecs.xml` 增加一条 decoder 条目来启用硬件解码。需要实现独立的
+  OMX 或 Codec2 硬件解码组件（如用 `venus_drv_video.so`/V4L2 封装，参考社区 `redroid-hwenc`
+  的 Codec2 方案），属于单独的组件开发工作。当前 `venus-vaapi-driver` 仍仅编 32 位 armv7a（供 32 位
+  OMX 服务使用），64 位 Codec2 路径还需要 64 位驱动构建。
+- 日志位置：`~/.cache/ai-agent/iris-verify1.txt`、`iris-dec5.txt`、`iris-test/`、`deploy-iris.log`。

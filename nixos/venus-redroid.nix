@@ -40,6 +40,7 @@ in
         "androidboot.use_redroid_omx=1"
         "androidboot.use_redroid_vaapi=1"
         "androidboot.fake_battery=1"
+        "ro.hardware.vulkan=freedreno"
       ];
     };
     systemd.services.podman-redroid = {

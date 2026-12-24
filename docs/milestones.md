@@ -713,3 +713,22 @@ UCM2 配置随闭包落到 `/etc/alsa/ucm2`，`ALSA_CONFIG_UCM2` 走会话环境
 `redroid/redroid_arm64/redroid_arm64:14/UD2A.240505.001.W1/...`；崩铁启动通过警告页到
 标题/载入画面（`~/.cache/ai-agent/official-hkrpg2.png`），切换后内核无新的 GPU fault/
 hangcheck。设备旧 `nvt1904` 镜像与本机构建缓存已清理。
+
+## M16（2026-12-25）：reDroid Vulkan ICD 暴露与 HWUI Vulkan 验证
+
+- `nixos/venus-redroid.nix` 增加 `ro.hardware.vulkan=freedreno`（`8ba0dd1` 之后的提交），
+  闭包 `zrzpcj2chwvfd8wqfg52bngw809c4k1a-nixos-system-venus-27.05pre1143916.23bf3288d87f`
+  部署后 `getprop ro.hardware.vulkan` = `freedreno`，`/vendor/lib64/hw/vulkan.freedreno.so` 可用，
+  HSR 仍以 GLES 启动且无 GPU fault。
+- 临时加 `ro.hwui.use_vulkan=true` 做验证：Vulkan loader 成功载入
+  （`vkLoadingCount` 递增、`vkLoadingFailureCount=0`、`vkDriverLoadingTime` 非零），
+  但 HWUI Vulkan 初始化断言失败：
+  `VulkanManager: Assertion failed: queueProps[i].queueCount < kRequestedQueueCount`
+  （官方镜像 Mesa 24.0.8 freedreno Vulkan，SystemUI/Launcher 崩溃）；该属性已撤回，
+  保持 HWUI 走 GLES，仅向应用暴露 Vulkan ICD。
+- 硬件解码现状：`qcom_iris` 模块已载入，但上游 `sm8350.dtsi` 的
+  `video-codec@aa00000`（`qcom,sm8350-iris` + `qcom,sm8250-venus`）`status = "disabled"`，
+  设备无 `/dev/video` 解码节点；开启它需改 DTB 并重启（按项目规矩需单独批准）。
+  上游 iris 只有解码（VPU2 gen1，`vpu20_p4.mbn`，DTS 可覆盖 `firmware-name` 指向小米签名
+  `qcom/vpu/vpu20_4v.mbn`），reDroid 侧 `venus-vaapi-driver` 已有 decode/encode 路径，
+  但官方镜像 `media_codecs.xml` 目前只声明 `OMX.redroid.h264.encoder`，没有硬件解码器条目。

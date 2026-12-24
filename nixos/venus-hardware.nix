@@ -25,7 +25,7 @@ let
           [ -e "$x" ] && ln -sf "xiaomi/venus/$(basename "$x")" "$out/lib/firmware/qcom/sm8350/$(basename "$x")"
         done
       done
-      ln -sf ../a660_zap.mdt $out/lib/firmware/qcom/sm8350/a660_zap.mbn
+      cp -f $out/lib/firmware/qcom/a660_zap.elf $out/lib/firmware/qcom/sm8350/a660_zap.mbn
     '' else ''
       mkdir -p $out/lib/firmware
     ''

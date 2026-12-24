@@ -23,18 +23,22 @@ lantian.kernel = lib.mkForce (
 
 交叉使用时编译器进程在 x86_64 上原生执行，产物 hostPlatform 仍是 aarch64-linux。
 
-## 本机独立启机
+## 部署与启机
 
-```bash
-tools/make-bootimg.sh /tmp/boot.img         # Image.gz + venus.dtb + 本机 initrd
-tools/preflight-flash.sh /tmp/boot.img      # 刷前自检 + 打印刷写计划
+M7 起 `boot.img` 在构建期由 `nixos/boot-image.nix` 生成并放进闭包
+（`$closure/venus-boot.img`），激活时 `venus-boot-sync` 自动写 `boot_a/boot_b` 并读回校验。
+日常部署在 `nixos-config` 里走 colmena：
+
+```sh
+nix run .#colmena -- apply --no-substitute --on venus
 ```
 
-刷写走 Windows 主机（`tools/win.sh`），只写 `boot_b`：
+手工工具见 `AGENTS.md` 第 1 节；闭包自带镜像时 `tools/boot-img.sh <closure> <out.img>`
+直接使用它。内核输入的内容寻址见 `nixos/linux-source.nix`，板级补丁在
+`kernel/venus/patches/`。
 
-```bash
-tools/win.sh "fastboot flash boot_b /path/boot.img && fastboot reboot"
-```
+`tools/make-bootimg.sh` 与 `tools/preflight-flash.sh` 是 25.05 时代的历史脚本，已标注废弃，
+仅保留作参考，不要用它们生成要刷写的镜像。
 
 ## 红线
 

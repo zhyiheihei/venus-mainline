@@ -116,7 +116,7 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    system.extraSystemBuilderCmds = ''
+    system.systemBuilderCommands = ''
       ln -s ${bootImage} $out/venus-boot.img
     '';
     system.build.venusBootImage = bootImage;

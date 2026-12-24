@@ -1,43 +1,38 @@
 # 交接文档（写给下一个接手的 agent）
 
-> **最新状态（2026-11-21，里程碑 M6）：GPU 通了** —— Adreno 660 在 stage-2 载入
-> `qcom/a660_{sqe.fw,gmu.bin,zap.mdt}`，`vulkaninfo` 报 `Turnip Adreno (TM) 660`，
-> `glmark2-es2-drm` Score 188。闭包 `i92ci8lcb…`、boot.img
-> `7cc56d7dca7109948e5106f7d74a178b`、DTB `51c4f6dd3d4cbfc5e95e86a30464dbf2`（只改了
-> `&gpu_zap_shader` 的 `firmware-name`）。细节见 `docs/milestones.md` 的 M6。
-> 回滚镜像：`out/boot-prev.img`（= 改动前的 boot_b，md5 `6f33dd3a…`）。
+> **最新状态（2026-12-24，里程碑 M10）：Venus H.264 硬编接入 reDroid** ——
+> `OMX.redroid.h264.encoder` 走 SM8350 VPU（`qcom-iris` + 小米签名 `qcom/vpu/vpu20_4v.mbn`），
+> scrcpy 720×1280@60 实时镜像 rc=0。当前 fleet 闭包
+> `fjhbri89kd9xcx9nq988n71xvrfn5kcm-nixos-system-venus-27.05pre1143916.23bf3288d87f`（内核 7.3.11），
+> boot.img md5 `8e6a22c92f04e3407ea99cc778431434`。细节见 `docs/milestones.md` 的 M7–M10。
 >
-> **上一条里程碑（2026-11-19，M4/M5）**：`nixos-config` 的 `nixosConfigurations.venus`
-> （index 113、LT interconnect、zerotier ONLINE）在真机上跑通，WiFi 由 sops 提供口令，
-> `/` = tmpfs、`/nix` = btrfs(225G)。M3 = 同一布局下的 standalone 版，仍可作逃生镜像。
+> **近期里程碑**：M7（11-22）boot.img 进闭包、激活自动写槽；M8（12-01）策略路由；
+> M9（12-10）6 GiB 加密 swap `sda29` + 一次 fastboot 恢复；M10（12-24）Venus 硬编。
+> 当前设备跑 fleet 系统，**SSH 端口 2222**：`ssh -p 2222 root@192.168.0.68`。
+> 回滚目标 `/nix/persistent/boot-milestone.img`：md5 `b88768186beb06eb924695ff7e9123d1`，
+> 对应闭包 `y7qa61hf7vnizzrr1aick1lkp63mk8y0-nixos-system-venus-26.11.20260914.efe6f07`。
 >
-> **SSH 端口是 2222**（fleet 约定）：`ssh -p 2222 root@192.168.0.68`。
->
-> M5 那轮的旧记录（保留作历史）：闭包
-> `y7qa61hf7vnizzrr1aick1lkp63mk8y0-nixos-system-venus-26.11.20260914.efe6f07`，boot.img
-> `b88768186beb06eb924695ff7e9123d1`（= `/nix/persistent/boot-milestone.img`）。
-> **boot_a 与 boot_b 都写同一镜像**，dtbo_a/dtbo_b 均为 24MB 全零 —— 单系统但有 A/B 冗余。
-> 存储已扩到整盘：`userdata` = 234.24 GiB，`/nix` 235G 总 / 229G 可用，zram = zstd 10.8G。
->
-> **调试版 vs 正式版**：`venus.debug.enable` 现在是唯一的开关（`lib.mkDefault false`）。
-> 调试版 = `nixosConfigurations.venus-debug`（带 debug 内核 + 全部诊断单元 + 串口 root 免密 +
-> initrd 免密 shell + deadman 自动回滚）；正式版 = 普通设备（无周期诊断、无自动改引导）。
-> 无网无串口时要现场证据，就切到调试版构建。
-> 逃生镜像（M3 standalone）：`/nix/persistent/boot-standalone-m3.img`，md5 `dad167af087c9d9cc5d59e97b033e324`。
-> DTB md5 `51c4f6dd3d4cbfc5e95e86a30464dbf2`（M6 起；之前是 `527c521e…`）。
+> **历史（M4/M5/M6）**：M5 闭包即上面的 `y7qa61hf…`；M6 起 DTB md5
+> `51c4f6dd3d4cbfc5e95e86a30464dbf2`。**boot_a 与 boot_b 写同一镜像**，dtbo_a/dtbo_b 均为 24MB 全零。
+> `venus.debug.enable` 仍是唯一调试开关（`lib.mkDefault false`）；调试版 = `nixosConfigurations.venus-debug`
+> （debug 内核 + 诊断单元 + 串口 root 免密 + deadman 回滚）；正式版 = 普通设备（无周期诊断、
+> 无自动改引导、串口要密码）。逃生镜像（M3 standalone）：`/nix/persistent/boot-standalone-m3.img`，
+> md5 `dad167af087c9d9cc5d59e97b033e324`。
 >
 > 置信度约定：✅ = 今天带命令实测过；🔶 = 推断或历史记录、用前请复验。
 
-## 一、当前设备状态（✅ 2026-11-19 15:57 冷启动后实测）
+## 一、设备基线（2026-11-19 冷启动实测；后续状态见上方与 M9/M10）
 
 - 小米 11（venus / SM8350），**12GB 内存**（旧 8GB 机已报废）。槽位 a=Android(EvoX)、b=NixOS；
   2026-11-19 起两个槽都写同一份 boot.img（b 槽起不来时 ABL 回落 a 槽），`tools/deploy.sh` 会逐个读回校验。
 - 文件系统：`/` = tmpfs（`size=80%,mode=755`）、`/nix` = btrfs label `NIXOS_NIX`
-  （`compress-force=zstd:3,autodefrag`，已扩到整块 **225G，可用 221G**）、持久化在 `/nix/persistent`。
+  （`compress-force=zstd:3,autodefrag`，已扩到整盘；2026-12-24 查 `/nix` 229G，已用 59G）、持久化在 `/nix/persistent`。
+  M9 另加 `/dev/dm-0` 6G 加密 swap（`sda29`，`zram0` 自动关闭）。
 - WiFi：`wlan0 UP 192.168.0.68/24`，SSID `moli-1004-backup`、**freq 5300（ch60）**、
   2401.9 MBit/s / 160MHz / HE-MCS11 / NSS2、signal -31 dBm；`ath11k_pci … wcn6855 hw1.1`，
   fw `0x11008104`；`MHI_CB_EE_RDDM` = 0；dmesg 里 `qcom-pcie` 17 行。
-- 系统：`/run/current-system` = `/run/booted-system` = `3rp120js…`；`systemctl --failed` = 0。
+- 系统：2026-12-24 查 `/run/booted-system` = `fjhbri89…`（内核 7.3.11），`podman-redroid.service` active；
+  `systemctl --failed` 当时有 `podman-auto-update`、`venus-rtc-restore/save`（待修）。
 - 串口：stage-2 **也活着** —— `/sys/class/udc/*/state` = `configured`、`/dev/ttyGS0` 存在、
   Windows 侧 `COM3` 可用。
 
@@ -77,25 +72,19 @@ nix build .#nixosConfigurations.venus.config.system.build.toplevel \
   --override-input secrets path:../nixos-secrets
 ```
 
-fleet 闭包的 boot.img **必须**用 `tools/boot-img.sh <closure> <out.img> --from-kernel-params`：
-fleet 的 `kernel-params` 缺 `regulator_ignore_unused pd_ignore_unused clk_ignore_unused`
-（缺了 WiFi 固件 40 秒后 WMI 超时、wlan0 永远 DOWN），而它又自带一堆 standalone 没有的参数
-（`audit=1`、`lsm=landlock,yama,bpf`、`log_buf_len`…），所以不能直接套 standalone 的 cmdline。
+M7 起闭包自带 `venus-boot.img`，不再需要手工用 `tools/boot-img.sh` 刷 fleet：
 
-设备跑起来后：
+- 部署：在 `nixos-config` 里 `nix run .#colmena -- apply --no-substitute --on venus`。
+- 激活时 `venus-boot-sync` 把闭包里的镜像 dd 进 `boot_b` 再 `boot_a`，各自读回 md5，
+  内容相同则跳过；日志 `/nix/persistent/venus-boot-sync.log`。
+- 判断是否要写槽/重启：比对新旧闭包的 `kernel`、`initrd`、`venus-boot.img` 三个 store 路径；
+  只有变了才写槽，**重启单独做并先问一句**。
+- 手工工具仍可用：`tools/deploy.sh <closure> [--boot-img <img>]`（`VENUS_PORT=2222`）；
+  闭包自带 `venus-boot.img` 时 `tools/boot-img.sh` 直接用它，不再手拼 cmdline。
 
-```sh
-C=/nix/store/<closure>-nixos-system-venus-...
-tools/boot-img.sh "$C" /tmp/boot.img                     # cmdline 唯一来源，含 root=fstab
-nix copy --no-check-sigs --to ssh://root@192.168.0.68 "$C"
-scp /tmp/boot.img root@192.168.0.68:/nix/persistent/
-ssh root@192.168.0.68 "
-  dd if=/nix/persistent/boot.img of=/dev/disk/by-partlabel/boot_b bs=1M conv=fsync
-  head -c $(stat -c%s /tmp/boot.img) /dev/disk/by-partlabel/boot_b | md5sum   # 读回校验
-  nix-env -p /nix/var/nix/profiles/system --set $C
-  nix-store --add-root /nix/persistent/system-gcroot --indirect -r $C
-  systemctl reboot"
-```
+六件套必须同源并登记 md5：kernel / dtb / initrd / `init=` / profile / cmdline。
+`nixos/boot-image.nix` 在构建期用 `tools/mkbootimg` 组出镜像，cmdline 与 `tools/boot-img.sh`
+共用同一套过滤规则，两条路对同一闭包产出字节相同的镜像。
 
 只有 **rootfs 本身**要换（新增 store 路径、磁盘布局变化）才需要重做 userdata 镜像：
 
@@ -104,13 +93,10 @@ tools/mkbtrfs-img.sh "$C" ~/.cache/venus-k27/venus-btrfsN.simg --hostkey <host k
 # 然后 fastboot flash userdata venus-btrfsN.simg（走 Windows 主机，见第六节）
 ```
 
-六件套必须同源并登记 md5：kernel / dtb / initrd / `init=` / profile / cmdline。
-`tools/boot-img.sh` 保证前五项取同一个闭包，cmdline 是它内置的唯一来源。
-
 ## 四、里程碑与回滚
 
-- 回滚目标：`/nix/persistent/boot-milestone.img`（当前 md5 `c04066f9…`）+
-  `/nix/persistent/boot-milestone.closure`（当前 `3rp120js…`）。
+- 回滚目标：`/nix/persistent/boot-milestone.img`（当前 md5 `b88768186beb06eb924695ff7e9123d1`）+
+  `/nix/persistent/boot-milestone.closure`（当前 `y7qa61hf…`）。
 - `venus-deadman`：启动 3 分钟后开始，每 90 秒判一次「无 IPv4 且 UDC 未 configured」，
   连续 3 次才动手；先把当前 `boot_b` 存成 `/nix/persistent/boot-lastbad.img`，再回写里程碑镜像并重启；
   若当前已经在跑里程碑闭包则只记录不回写（防死循环）。
@@ -158,9 +144,10 @@ tools/mkbtrfs-img.sh "$C" ~/.cache/venus-k27/venus-btrfsN.simg --hostkey <host k
    全仓已统一为 `/nix/persistent`。initrd 阶段的落盘直接写 `/sysroot/nix/persistent`。
 7. **`btrfs` 扩容不能用 `resize2fs`**：`venus-grow-nix` 用 `btrfs filesystem resize max /nix`。
    另外它靠 `/nix/persistent/.grow-done` 标记只做一次，换新镜像时注意这个标记是否残留。
-8. **`wpa_supplicant-wlan0.service` 是历史遗留的坏单元**：仓库里只覆盖了 `ProcSubset`/`ProtectProc`，
-   生成的单元没有 `ExecStart`，systemd 261 直接拒载（`Service has no ExecStart=… Refusing.`）。
-   真正干活的是 `wpa_supplicant.service`。这个覆盖块应当删掉（尚未删，见待办）。
+8. **`wpa_supplicant-wlan0.service` 的历史坏单元已于 2026-11-19 删除**：当时只覆盖
+   `ProcSubset`/`ProtectProc` 会造出没有 `ExecStart` 的单元，systemd 261 直接拒载
+   （`Service has no ExecStart=… Refusing.`）。别再写只有 serviceConfig 的无模板覆盖；
+   fleet 侧 `nixos/venus-fleet.nix` 的覆盖是叠在 nixpkgs 模板上的，属正常配置。
 9. **刷机一律走 Windows 主机**（`molis@192.168.0.144`，platform-tools 在
    `C:\Users\molis\mi11\platform-tools`）：本机 fastboot 大传输会断。
    必须用 `tools/win-fastboot.sh`（调前调后 `taskkill fastboot.exe`，内置超时），
@@ -171,7 +158,8 @@ tools/mkbtrfs-img.sh "$C" ~/.cache/venus-k27/venus-btrfsN.simg --hostkey <host k
 12. **EDL（9008）是最后手段**：本机是"免授权 9008"可用的最后一代，`prog_firehose_ddr.elf`
     改名即可绕授权；工具在 `~/mi11-work/`（MiFlash 自带 QSaharaServer + fh_loader）。
     大分区读会丢块，不要用于校验。
-13. **厂商固件默认不进 git**，唯一例外 `nixos/firmware/ath11k/WCN6855/hw1.1/`（4MB，WiFi 必需）。
+13. **厂商固件默认不进 git**，例外是 `nixos/firmware/ath11k/WCN6855/hw1.1/`（4MB，WiFi 必需）、
+    `nixos/firmware/qcom/a660_*`（GPU）与 `nixos/firmware/qcom/vpu/vpu20_4v.mbn`（VPU）。
     内核产物（`Image`、`*.dtb`、`modules/`、解包的 `out/`）一律不进 git。
 14. **`nixos/configuration.nix` 的 WiFi `psk` 只提交占位符**（`<WIFI_PSK>`），明文留在工作区。
 
@@ -195,10 +183,9 @@ tools/mkbtrfs-img.sh "$C" ~/.cache/venus-k27/venus-btrfsN.simg --hostkey <host k
 # 系统闭包（内核未变时是增量，几十秒到几分钟）
 nix build --no-link --print-out-paths .#nixosConfigurations.venus.config.system.build.toplevel
 
-# 内核（交叉编译；源码树先打补丁）
-KSRC=$HOME/.cache/venus-k27/src tools/apply-kernel-patches.sh
-nix develop -c bash -c 'make -C $HOME/.cache/venus-k27/src O=$HOME/.cache/venus-k27/build \
-  ARCH=arm64 CROSS_COMPILE=aarch64-unknown-linux-gnu- -j12 Image dtbs'
+# 内核由 kernel.nix 从源码构建；通用补丁在 tools/apply-kernel-patches.sh，
+# 板级覆盖补丁在 kernel/venus/patches/*.patch，由 linux-source.nix 统一应用
+nix build --no-link --print-out-paths .#nixosConfigurations.venus.config.boot.kernelPackages.kernel
 ```
 
 - flake 源按 git 索引打包：**新增文件必须先 `git add`**，否则不进闭包（踩过：两次构建同一哈希）。
@@ -225,9 +212,12 @@ nix develop -c bash -c 'make -C $HOME/.cache/venus-k27/src O=$HOME/.cache/venus-
 
 ## 十一、待办（按优先级）
 
-1. `docs/usb-serial.md`、`docs/research.md` 两篇还是 25.05/串口攻坚时代的记录，
-   里面的 IP（192.168.0.150）与"串口不可用"结论已过期，需要按 M3 重写或归档。
-2. `tools/deploy.sh` / `tools/fetch-logs.sh` / `tools/deploy-2611.sh` 还是刷机+串口时代的流程，
-   要么改成 M3 的 SSH+dd 流程，要么标注废弃。
-3. `venus-deadman` 目前把"无 IPv4"当作失败判据之一；M3 之后 WiFi 有独立通道（串口 + 屏幕 +
-   `/nix/persistent` 日志），可以考虑放宽避免误回滚。
+1. reDroid 硬件适配剩余项（本轮未做）：音频（当前无声卡）、相机、传感器；触觉/输入/蓝牙/NFC
+   到容器的透传；64 位 VAAPI、解码/HEVC/录制验证。
+2. 清理 dmesg/系统异常：`dsi0_phy_pll_out_dsiclk` 已 disabled/unprepared 警告、
+   `venus_fts_probe` regulator unbalanced 警告、`qcom-q6afe` Unknown cmd、`venus-rtc-*` 失败、
+   `podman-auto-update` 失败。
+3. 历史脚本 `tools/make-bootimg.sh`、`tools/preflight-flash.sh` 已带废弃说明；
+   `tools/deploy.sh` / `tools/fetch-logs.sh` 与 M7 流程再核对一次。
+
+（`docs/usb-serial.md`、`docs/research.md` 已加历史归档说明，不再列为待办。）

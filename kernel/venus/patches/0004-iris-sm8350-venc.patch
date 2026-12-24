@@ -1,0 +1,864 @@
+--- a/drivers/media/platform/qcom/iris/Makefile
++++ b/drivers/media/platform/qcom/iris/Makefile
+@@ -12,6 +12,7 @@
+              iris_hfi_gen2_packet.o \
+              iris_hfi_gen2_response.o \
+              iris_hfi_queue.o \
++             iris_non_pixel.o \
+              iris_platform_vpu2.o \
+              iris_platform_vpu3x.o \
+              iris_power.o \
+--- a/drivers/media/platform/qcom/iris/iris_buffer.c
++++ b/drivers/media/platform/qcom/iris/iris_buffer.c
+@@ -8,6 +8,7 @@
+ 
+ #include "iris_buffer.h"
+ #include "iris_instance.h"
++#include "iris_non_pixel.h"
+ #include "iris_power.h"
+ #include "iris_vpu_buffer.h"
+ 
+@@ -547,11 +548,21 @@
+ 	buffer->buffer_size = buffers->size;
+ 	buffer->dma_attrs = DMA_ATTR_WRITE_COMBINE | DMA_ATTR_NO_KERNEL_MAPPING;
+ 
+-	buffer->kvaddr = dma_alloc_attrs(core->dev, buffer->buffer_size,
+-					 &buffer->device_addr, GFP_KERNEL, buffer->dma_attrs);
+-	if (!buffer->kvaddr) {
+-		kfree(buffer);
+-		return -ENOMEM;
++	if (iris_non_pixel_wants(core, buffer, inst->domain == ENCODER)) {
++		int ret = iris_non_pixel_alloc(core, buffer);
++
++		if (ret) {
++			kfree(buffer);
++			return ret;
++		}
++	} else {
++		buffer->kvaddr = dma_alloc_attrs(core->dev, buffer->buffer_size,
++						 &buffer->device_addr, GFP_KERNEL,
++						 buffer->dma_attrs);
++		if (!buffer->kvaddr) {
++			kfree(buffer);
++			return -ENOMEM;
++		}
+ 	}
+ 
+ 	list_add_tail(&buffer->list, &buffers->list);
+@@ -653,8 +664,11 @@
+ 	struct iris_core *core = inst->core;
+ 
+ 	list_del(&buffer->list);
+-	dma_free_attrs(core->dev, buffer->buffer_size, buffer->kvaddr,
+-		       buffer->device_addr, buffer->dma_attrs);
++	if (buffer->non_pixel)
++		iris_non_pixel_free(core, buffer);
++	else
++		dma_free_attrs(core->dev, buffer->buffer_size, buffer->kvaddr,
++			       buffer->device_addr, buffer->dma_attrs);
+ 	kfree(buffer);
+ }
+ 
+--- a/drivers/media/platform/qcom/iris/iris_buffer.h
++++ b/drivers/media/platform/qcom/iris/iris_buffer.h
+@@ -99,6 +99,8 @@
+ 	u32				flags; /* V4L2_BUF_FLAG_* */
+ 	u64				timestamp;
+ 	enum iris_buffer_attributes	attr;
++	bool				non_pixel;
++	u8				np_share;
+ };
+ 
+ struct iris_buffers {
+--- a/drivers/media/platform/qcom/iris/iris_core.h
++++ b/drivers/media/platform/qcom/iris/iris_core.h
+@@ -107,6 +107,11 @@
+ 	const struct iris_firmware_data		*iris_firmware_data;
+ 	const struct iris_firmware_desc		*iris_firmware_desc;
+ 	const struct qcom_ubwc_cfg_data		*ubwc_cfg;
++	struct device				*np_dev;
++	struct iommu_domain			*np_domain;
++	struct gen_pool				*np_iova;
++	u32					np_vmid;
++	bool					np_required;
+ 	enum iris_core_state			state;
+ 	dma_addr_t				iface_q_table_daddr;
+ 	dma_addr_t				sfr_daddr;
+--- a/drivers/media/platform/qcom/iris/iris_ctrls.c
++++ b/drivers/media/platform/qcom/iris/iris_ctrls.c
+@@ -534,6 +534,35 @@
+ 					     &work_mode, sizeof(u32));
+ }
+ 
++int iris_set_stage_enc_gen1(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id)
++{
++	const struct iris_hfi_session_ops *hfi_ops = inst->hfi_session_ops;
++	u32 hfi_id = inst->fw_caps[cap_id].hfi_id;
++	u32 work_mode = STAGE_1;
++
++	/*
++	 * In two-stage mode the gen1 encoder learns how big a frame is only
++	 * after the entropy stage, and drops a frame that overshoots its
++	 * budget by too much without feeding the size back to rate control.
++	 * On content that compresses badly at a high target bitrate it then
++	 * restarts with an IDR frame at the same low QP, drops that again,
++	 * and never returns another frame. Single-stage mode gets the size
++	 * to rate control in time, and still encodes 4K at over 100 fps, but
++	 * it doesn't do B-frames, so keep two stages when they're asked for.
++	 * The internal buffers are sized for the mode chosen here.
++	 */
++	if (inst->fw_caps[B_FRAME].value)
++		work_mode = STAGE_2;
++
++	inst->fw_caps[cap_id].value = work_mode;
++
++	return hfi_ops->session_set_property(inst, hfi_id,
++					     HFI_HOST_FLAGS_NONE,
++					     iris_get_port_info(inst, cap_id),
++					     HFI_PAYLOAD_U32,
++					     &work_mode, sizeof(u32));
++}
++
+ int iris_set_pipe(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id)
+ {
+ 	const struct iris_hfi_session_ops *hfi_ops = inst->hfi_session_ops;
+@@ -587,20 +616,164 @@
+ 					     &hfi_value, sizeof(u32));
+ }
+ 
++/*
++ * Gen1 firmware takes HFI profile and level values, not V4L2 enums: profiles
++ * are one-hot (HEVC Main is 0x1, 0x4 is Main Still Picture) and levels are
++ * one bit per level, in the same order as the V4L2 level enums.
++ */
++static u32 iris_hfi_gen1_profile(u32 codec, u32 profile)
++{
++	if (codec == V4L2_PIX_FMT_H264) {
++		switch (profile) {
++		case V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE:
++			return 0x01;
++		case V4L2_MPEG_VIDEO_H264_PROFILE_MAIN:
++			return 0x02;
++		case V4L2_MPEG_VIDEO_H264_PROFILE_STEREO_HIGH:
++			return 0x08;
++		case V4L2_MPEG_VIDEO_H264_PROFILE_MULTIVIEW_HIGH:
++			return 0x10;
++		case V4L2_MPEG_VIDEO_H264_PROFILE_CONSTRAINED_BASELINE:
++			return 0x20;
++		case V4L2_MPEG_VIDEO_H264_PROFILE_CONSTRAINED_HIGH:
++			return 0x40;
++		case V4L2_MPEG_VIDEO_H264_PROFILE_HIGH:
++		default:
++			return 0x04;
++		}
++	}
++
++	switch (profile) {
++	case V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_10:
++		return 0x02;
++	case V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_STILL_PICTURE:
++		return 0x04;
++	case V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN:
++	default:
++		return 0x01;
++	}
++}
++
++struct iris_level_limit {
++	u32 level;	/* V4L2 level enum */
++	u64 max_rate;	/* H.264: MBs per second; HEVC: luma samples per second */
++	u32 max_size;	/* H.264: MBs per frame; HEVC: luma samples per frame */
++	u32 max_br;	/* kbit/s (H.264 Baseline/Main, HEVC Main tier) */
++};
++
++/* ITU-T H.264 table A-1 */
++static const struct iris_level_limit iris_h264_levels[] = {
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_1_0, 1485, 99, 64 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_1_1, 3000, 396, 192 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_1_2, 6000, 396, 384 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_1_3, 11880, 396, 768 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_2_0, 11880, 396, 2000 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_2_1, 19800, 792, 4000 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_2_2, 20250, 1620, 4000 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_3_0, 40500, 1620, 10000 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_3_1, 108000, 3600, 14000 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_3_2, 216000, 5120, 20000 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_4_0, 245760, 8192, 20000 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_4_1, 245760, 8192, 50000 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_4_2, 522240, 8704, 50000 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_5_0, 589824, 22080, 135000 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_5_1, 983040, 36864, 240000 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_5_2, 2073600, 36864, 240000 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_6_0, 4177920, 139264, 240000 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_6_1, 8355840, 139264, 480000 },
++	{ V4L2_MPEG_VIDEO_H264_LEVEL_6_2, 16711680, 139264, 800000 },
++};
++
++/* ITU-T H.265 tables A.8 and A.9, Main tier */
++static const struct iris_level_limit iris_hevc_levels[] = {
++	{ V4L2_MPEG_VIDEO_HEVC_LEVEL_1, 552960, 36864, 128 },
++	{ V4L2_MPEG_VIDEO_HEVC_LEVEL_2, 3686400, 122880, 1500 },
++	{ V4L2_MPEG_VIDEO_HEVC_LEVEL_2_1, 7372800, 245760, 3000 },
++	{ V4L2_MPEG_VIDEO_HEVC_LEVEL_3, 16588800, 552960, 6000 },
++	{ V4L2_MPEG_VIDEO_HEVC_LEVEL_3_1, 33177600, 983040, 10000 },
++	{ V4L2_MPEG_VIDEO_HEVC_LEVEL_4, 66846720, 2228224, 12000 },
++	{ V4L2_MPEG_VIDEO_HEVC_LEVEL_4_1, 133693440, 2228224, 20000 },
++	{ V4L2_MPEG_VIDEO_HEVC_LEVEL_5, 267386880, 8912896, 25000 },
++	{ V4L2_MPEG_VIDEO_HEVC_LEVEL_5_1, 534773760, 8912896, 40000 },
++	{ V4L2_MPEG_VIDEO_HEVC_LEVEL_5_2, 1069547520, 8912896, 60000 },
++	{ V4L2_MPEG_VIDEO_HEVC_LEVEL_6, 1069547520, 35651584, 60000 },
++	{ V4L2_MPEG_VIDEO_HEVC_LEVEL_6_1, 2139095040, 35651584, 120000 },
++	{ V4L2_MPEG_VIDEO_HEVC_LEVEL_6_2, 4278190080ULL, 35651584, 240000 },
++};
++
++/*
++ * The lowest level whose limits cover the stream's frame size, frame rate
++ * and bitrate. Used when the client doesn't set a level: the control's
++ * default is level 1, which the gen1 firmware writes into the stream as is
++ * (it doesn't pick a level itself, not even for HFI_LEVEL_UNKNOWN).
++ */
++static u32 iris_venc_auto_level(struct iris_inst *inst)
++{
++	const struct iris_level_limit *table;
++	u32 width, height, size, side, br_factor, count, i;
++	u32 fps = max_t(u32, inst->frame_rate, 1);
++	u64 br = DIV_ROUND_UP_ULL(inst->fw_caps[BITRATE].value, 1000);
++	u64 rate;
++
++	width = min3(inst->crop.width, inst->enc_raw_width, inst->enc_scale_width);
++	height = min3(inst->crop.height, inst->enc_raw_height, inst->enc_scale_height);
++
++	if (inst->codec == V4L2_PIX_FMT_H264) {
++		u32 profile = inst->fw_caps[PROFILE_H264].value;
++
++		table = iris_h264_levels;
++		count = ARRAY_SIZE(iris_h264_levels);
++		width = DIV_ROUND_UP(width, 16);	/* in macroblocks */
++		height = DIV_ROUND_UP(height, 16);
++		/* cpbBrVclFactor: 1250 for the High profiles, 1000 below */
++		br_factor = (profile == V4L2_MPEG_VIDEO_H264_PROFILE_HIGH ||
++			     profile == V4L2_MPEG_VIDEO_H264_PROFILE_CONSTRAINED_HIGH) ?
++			    1250 : 1000;
++	} else {
++		table = iris_hevc_levels;
++		count = ARRAY_SIZE(iris_hevc_levels);
++		width = ALIGN(width, 32);	/* coded size, in luma samples */
++		height = ALIGN(height, 32);
++		br_factor = 1000;
++	}
++
++	size = width * height;
++	rate = (u64)size * fps;
++	side = max(width, height);
++
++	for (i = 0; i < count; i++) {
++		if (size <= table[i].max_size &&
++		    (u64)side * side <= 8ULL * table[i].max_size &&
++		    rate <= table[i].max_rate &&
++		    br * 1000 <= (u64)table[i].max_br * br_factor)
++			return table[i].level;
++	}
++
++	return table[count - 1].level;
++}
++
+ int iris_set_profile_level_gen1(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id)
+ {
+ 	const struct iris_hfi_session_ops *hfi_ops = inst->hfi_session_ops;
+ 	u32 hfi_id = inst->fw_caps[cap_id].hfi_id;
+ 	struct hfi_profile_level pl;
++	u32 profile, level;
+ 
+ 	if (inst->codec == V4L2_PIX_FMT_H264) {
+-		pl.profile = inst->fw_caps[PROFILE_H264].value;
+-		pl.level = inst->fw_caps[LEVEL_H264].value;
++		profile = inst->fw_caps[PROFILE_H264].value;
++		level = inst->fw_caps[LEVEL_H264].value;
++		if (!(inst->fw_caps[LEVEL_H264].flags & CAP_FLAG_CLIENT_SET))
++			level = iris_venc_auto_level(inst);
+ 	} else {
+-		pl.profile = inst->fw_caps[PROFILE_HEVC].value;
+-		pl.level = inst->fw_caps[LEVEL_HEVC].value;
++		profile = inst->fw_caps[PROFILE_HEVC].value;
++		level = inst->fw_caps[LEVEL_HEVC].value;
++		if (!(inst->fw_caps[LEVEL_HEVC].flags & CAP_FLAG_CLIENT_SET))
++			level = iris_venc_auto_level(inst);
+ 	}
+ 
++	pl.profile = iris_hfi_gen1_profile(inst->codec, profile);
++	pl.level = level < 32 ? BIT(level) : 1;
++
+ 	return hfi_ops->session_set_property(inst, hfi_id,
+ 					     HFI_HOST_FLAGS_NONE,
+ 					     iris_get_port_info(inst, cap_id),
+--- a/drivers/media/platform/qcom/iris/iris_ctrls.h
++++ b/drivers/media/platform/qcom/iris/iris_ctrls.h
+@@ -15,6 +15,7 @@
+ void iris_session_init_caps(struct iris_core *core);
+ int iris_set_u32_enum(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id);
+ int iris_set_stage(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id);
++int iris_set_stage_enc_gen1(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id);
+ int iris_set_pipe(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id);
+ int iris_set_u32(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id);
+ int iris_set_profile(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id);
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
+@@ -40,7 +40,7 @@
+ 		.step_or_mask = 1,
+ 		.value = STAGE_2,
+ 		.hfi_id = HFI_PROPERTY_PARAM_WORK_MODE,
+-		.set = iris_set_stage,
++		.set = iris_set_stage_enc_gen1,
+ 	},
+ 	{
+ 		.cap_id = PROFILE_H264,
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+@@ -271,10 +271,42 @@
+ 	return iris_hfi_queue_cmd_write(inst->core, &packet, packet.shdr.hdr.size);
+ }
+ 
++/*
++ * The firmware takes timestamps in microseconds, and its rate control
++ * budgets each frame from the time since the previous one. vb2 timestamps
++ * are in nanoseconds, and some clients don't put times in them at all
++ * (GStreamer's V4L2 encoders send the frame number in seconds), so passed
++ * on as they are, frames look seconds apart and rate control stops
++ * limiting the bitrate. With a constant frame rate rate control mode, send
++ * timestamps spaced by the configured frame rate; otherwise send the
++ * client's timestamp in microseconds. The client's own timestamp is put
++ * back on the output buffer (iris_hfi_gen1_enc_client_ts()).
++ */
++static u64 iris_hfi_gen1_enc_fw_ts(struct iris_inst *inst, u64 timestamp)
++{
++	u32 slot = inst->enc_ts_count++ % ARRAY_SIZE(inst->enc_ts);
++	u64 fw_ts;
++
++	if (inst->hfi_rc_type == HFI_RATE_CONTROL_VBR_CFR ||
++	    inst->hfi_rc_type == HFI_RATE_CONTROL_CBR_CFR) {
++		fw_ts = inst->enc_ts_next;
++		inst->enc_ts_next += DIV_ROUND_CLOSEST(USEC_PER_SEC,
++						       max_t(u32, inst->frame_rate, 1));
++	} else {
++		fw_ts = div_u64(timestamp, NSEC_PER_USEC);
++	}
++
++	inst->enc_ts[slot].fw = fw_ts;
++	inst->enc_ts[slot].client = timestamp;
++
++	return fw_ts;
++}
++
+ static int iris_hfi_gen1_queue_input_buffer(struct iris_inst *inst, struct iris_buffer *buf)
+ {
+ 	struct hfi_session_empty_buffer_compressed_pkt com_ip_pkt;
+ 	struct hfi_session_empty_buffer_uncompressed_pkt uncom_ip_pkt;
++	u64 fw_ts;
+ 
+ 	if (inst->domain == DECODER) {
+ 		com_ip_pkt.shdr.hdr.size = sizeof(struct hfi_session_empty_buffer_compressed_pkt);
+@@ -297,8 +329,9 @@
+ 			sizeof(struct hfi_session_empty_buffer_uncompressed_pkt);
+ 		uncom_ip_pkt.shdr.hdr.pkt_type = HFI_CMD_SESSION_EMPTY_BUFFER;
+ 		uncom_ip_pkt.shdr.session_id = inst->session_id;
+-		uncom_ip_pkt.time_stamp_hi = upper_32_bits(buf->timestamp);
+-		uncom_ip_pkt.time_stamp_lo = lower_32_bits(buf->timestamp);
++		fw_ts = iris_hfi_gen1_enc_fw_ts(inst, buf->timestamp);
++		uncom_ip_pkt.time_stamp_hi = upper_32_bits(fw_ts);
++		uncom_ip_pkt.time_stamp_lo = lower_32_bits(fw_ts);
+ 		uncom_ip_pkt.view_id = 0;
+ 		uncom_ip_pkt.flags = buf->flags;
+ 		uncom_ip_pkt.mark_target = 0;
+@@ -492,6 +525,7 @@
+ 	packet->data[0] = ptype;
+ 
+ 	switch (ptype) {
++	case HFI_PROPERTY_CONFIG_VENC_BLUR_FRAME_SIZE:
+ 	case HFI_PROPERTY_PARAM_FRAME_SIZE: {
+ 		struct hfi_framesize *in = pdata, *fsize = prop_data;
+ 
+@@ -786,12 +820,59 @@
+ 	return hfi_gen1_set_property(inst, packet_type, payload, payload_size);
+ }
+ 
++/*
++ * The encoder is given the visible picture size for both ports, as the
++ * venus driver does; the padded input buffer layout is described by
++ * HFI_PROPERTY_PARAM_UNCOMPRESSED_PLANE_ACTUAL_INFO. Given the padded
++ * size instead, the HEVC encoder codes the padding (1920x1088 with no
++ * conformance window). The output size must not exceed the input size:
++ * the firmware can't upscale and raises a system error.
++ */
++static int iris_hfi_gen1_set_enc_resolution(struct iris_inst *inst)
++{
++	u32 ptype = HFI_PROPERTY_PARAM_FRAME_SIZE;
++	struct hfi_framesize fs;
++	u32 width, height;
++	int ret;
++
++	width = min(inst->crop.width, inst->enc_raw_width);
++	height = min(inst->crop.height, inst->enc_raw_height);
++
++	fs.buffer_type = HFI_BUFFER_INPUT;
++	fs.width = width;
++	fs.height = height;
++	ret = hfi_gen1_set_property(inst, ptype, &fs, sizeof(fs));
++	if (ret)
++		return ret;
++
++	/*
++	 * A blur size equal to the input size turns blurring off, including
++	 * the firmware's own adaptive blur: that one switches on when the
++	 * bitrate is low for the frame size (1 Mbit/s at 1080p) and then
++	 * raises a system error (0xdeadbead). The downstream driver turns it
++	 * off the same way whenever it can't use it.
++	 */
++	ret = hfi_gen1_set_property(inst, HFI_PROPERTY_CONFIG_VENC_BLUR_FRAME_SIZE,
++				    &fs, sizeof(fs));
++	if (ret)
++		return ret;
++
++	fs.buffer_type = HFI_BUFFER_OUTPUT;
++	fs.width = min(inst->enc_scale_width, width);
++	fs.height = min(inst->enc_scale_height, height);
++
++	return hfi_gen1_set_property(inst, ptype, &fs, sizeof(fs));
++}
++
+ static int iris_hfi_gen1_set_resolution(struct iris_inst *inst, u32 plane)
+ {
+ 	u32 ptype = HFI_PROPERTY_PARAM_FRAME_SIZE;
+ 	struct hfi_framesize fs;
+ 	int ret;
+ 
++	if (inst->domain == ENCODER)
++		return iris_hfi_gen1_set_enc_resolution(inst);
++
+ 	if (!iris_drc_pending(inst) && !(inst->sub_state & IRIS_INST_SUB_FIRST_IPSC)) {
+ 		fs.buffer_type = HFI_BUFFER_INPUT;
+ 		fs.width = inst->fmt_src->fmt.pix_mp.width;
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_defines.h
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_defines.h
+@@ -156,6 +156,7 @@
+ #define HFI_PROPERTY_PARAM_VENC_MAX_NUM_B_FRAMES		0x2005020
+ #define HFI_PROPERTY_PARAM_VENC_HIER_P_MAX_NUM_ENH_LAYER	0x2005026
+ #define HFI_PROPERTY_CONFIG_VENC_TARGET_BITRATE			0x2006001
++#define HFI_PROPERTY_CONFIG_VENC_BLUR_FRAME_SIZE		0x2006010
+ #define HFI_PROPERTY_CONFIG_VENC_INTRA_PERIOD			0x2006003
+ #define HFI_PROPERTY_CONFIG_VENC_REQUEST_SYNC_FRAME		0x2006004
+ #define HFI_PROPERTY_CONFIG_VENC_MARKLTRFRAME			0x2006009
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
+@@ -385,6 +385,19 @@
+ 	dev_err(inst->core->dev, "error in etb done\n");
+ }
+ 
++/* The client's timestamp for an encoder input frame (iris_hfi_gen1_enc_fw_ts()) */
++static u64 iris_hfi_gen1_enc_client_ts(struct iris_inst *inst, u64 fw_ts)
++{
++	u32 i;
++
++	for (i = 0; i < ARRAY_SIZE(inst->enc_ts); i++) {
++		if (i < inst->enc_ts_count && inst->enc_ts[i].fw == fw_ts)
++			return inst->enc_ts[i].client;
++	}
++
++	return fw_ts * NSEC_PER_USEC;
++}
++
+ static void iris_hfi_gen1_session_ftb_done(struct iris_inst *inst, void *packet)
+ {
+ 	struct hfi_msg_session_fbd_uncompressed_plane0_pkt *uncom_pkt = packet;
+@@ -478,6 +491,8 @@
+ 	if (filled_len) {
+ 		timestamp_us = timestamp_hi;
+ 		timestamp_us = (timestamp_us << 32) | timestamp_lo;
++		if (inst->domain == ENCODER)
++			timestamp_us = iris_hfi_gen1_enc_client_ts(inst, timestamp_us);
+ 	} else {
+ 		if (inst->domain == DECODER && uncom_pkt->stream_id == 1 &&
+ 		    !inst->last_buffer_dequeued) {
+--- a/drivers/media/platform/qcom/iris/iris_instance.h
++++ b/drivers/media/platform/qcom/iris/iris_instance.h
+@@ -81,6 +81,10 @@
+  * @enc_scale_height: scale height for encoder instance
+  * @hfi_layer_type: hierarchical coding layer type
+  * @hfi_layer_count: hierarchical coding layer count
++ * @enc_ts: gen1 encoder: timestamp sent to the firmware for an input frame
++ *	    (fw, in microseconds) and the client's timestamp it stands for
++ * @enc_ts_count: gen1 encoder: input frames sent since the input stream started
++ * @enc_ts_next: gen1 encoder: next timestamp for a constant frame rate stream
+  */
+ 
+ struct iris_inst {
+@@ -129,6 +133,12 @@
+ 	u32				enc_scale_height;
+ 	u32				hfi_layer_type;
+ 	u32				hfi_layer_count;
++	struct {
++		u64 fw;
++		u64 client;
++	}				enc_ts[VIDEO_MAX_FRAME];
++	u32				enc_ts_count;
++	u64				enc_ts_next;
+ };
+ 
+ #endif
+--- /dev/null
++++ b/drivers/media/platform/qcom/iris/iris_non_pixel.c
+@@ -0,0 +1,283 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Secure non-pixel context bank for the gen1 encoder.
++ *
++ * The SM8350 encoder firmware touches HFI_BUFFER_INTERNAL_PERSIST through the
++ * secure non-pixel stream ID (0x2104), also in non-secure sessions. The
++ * downstream driver always allocates that buffer from the CP_NON_PIXEL secure
++ * heap and maps it on the secure_non_pixel context bank, inside the
++ * non-pixel range given to TrustZone. With no context for that stream ID the
++ * first frame's DMA hits an unmatched SID and the SoC resets.
++ *
++ * The child DT node "non-pixel" carries the stream ID and the VM. Its page
++ * tables are shared with that VM by arm-smmu-qcom (qcom,iommu-vmid); here the
++ * buffer is shared with the VM too and mapped at an address in the non-pixel
++ * range.
++ */
++
++#include <linux/dma-mapping.h>
++#include <linux/firmware/qcom/qcom_scm.h>
++#include <linux/genalloc.h>
++#include <linux/iommu.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_device.h>
++#include <linux/platform_device.h>
++
++#include "iris_buffer.h"
++#include "iris_core.h"
++#include "iris_non_pixel.h"
++
++static bool non_pixel_persist = true;
++module_param(non_pixel_persist, bool, 0444);
++MODULE_PARM_DESC(non_pixel_persist,
++		 "map the encoder persist buffer on the secure non-pixel context (default: on)");
++
++/*
++ * Who may use the persist buffer once it's handed over. The downstream driver
++ * gives it to the CP_NON_PIXEL VM alone (secure heap); TrustZone refuses a
++ * copy that stays writable from HLOS.
++ */
++enum iris_np_share {
++	IRIS_NP_VM_ONLY,	/* VM RW */
++	IRIS_NP_HLOS_RW_VM_RW,	/* HLOS RW, VM RW */
++	IRIS_NP_HLOS_R_VM_RW,	/* HLOS R, VM RW */
++	IRIS_NP_SHARE_MAX,
++};
++
++static uint non_pixel_share = IRIS_NP_VM_ONLY;
++module_param(non_pixel_share, uint, 0644);
++MODULE_PARM_DESC(non_pixel_share,
++		 "persist buffer owners: 0 VM only (default), 1 HLOS RW + VM RW, 2 HLOS R + VM RW");
++
++static int iris_non_pixel_setup(struct iris_core *core)
++{
++	const struct tz_cp_config *cp = core->iris_platform_data->tz_cp_config_data;
++	struct platform_device_info info = {};
++	struct iommu_domain *domain;
++	struct platform_device *pdev;
++	struct device_node *np;
++	u32 vmid;
++	int ret;
++
++	if (!non_pixel_persist || !cp ||
++	    !core->iris_platform_data->tz_cp_config_data_size)
++		return 0;
++
++	np = of_get_child_by_name(core->dev->of_node, "non-pixel");
++	if (!np)
++		return 0;
++
++	/* From here on, the encoder must not run without the context */
++	core->np_required = true;
++
++	if (of_property_read_u32(np, "qcom,iommu-vmid", &vmid)) {
++		of_node_put(np);
++		return -EINVAL;
++	}
++
++	info.fwnode = of_fwnode_handle(np);
++	info.parent = core->dev;
++	info.name = "iris-non-pixel";
++	info.id = PLATFORM_DEVID_AUTO;
++	info.dma_mask = DMA_BIT_MASK(32);
++
++	pdev = platform_device_register_full(&info);
++	if (IS_ERR(pdev)) {
++		of_node_put(np);
++		return PTR_ERR(pdev);
++	}
++	pdev->dev.of_node = np;
++
++	ret = of_dma_configure(&pdev->dev, np, true);
++	if (ret) {
++		dev_err(core->dev, "non-pixel: dma configure failed: %d\n", ret);
++		goto err_unregister;
++	}
++
++	domain = iommu_paging_domain_alloc(&pdev->dev);
++	if (IS_ERR(domain)) {
++		ret = PTR_ERR(domain);
++		dev_err(core->dev, "non-pixel: no iommu domain: %d\n", ret);
++		goto err_unregister;
++	}
++
++	ret = iommu_attach_device(domain, &pdev->dev);
++	if (ret) {
++		dev_err(core->dev, "non-pixel: attach failed: %d\n", ret);
++		goto err_domain;
++	}
++
++	core->np_iova = gen_pool_create(PAGE_SHIFT, -1);
++	if (!core->np_iova) {
++		ret = -ENOMEM;
++		goto err_detach;
++	}
++
++	ret = gen_pool_add(core->np_iova, cp->cp_nonpixel_start, cp->cp_nonpixel_size, -1);
++	if (ret)
++		goto err_pool;
++
++	core->np_dev = &pdev->dev;
++	core->np_domain = domain;
++	core->np_vmid = vmid;
++	dev_info(core->dev, "non-pixel context ready (VM %u, %#x-%#x)\n", vmid,
++		 cp->cp_nonpixel_start, cp->cp_nonpixel_start + cp->cp_nonpixel_size - 1);
++
++	return 0;
++
++err_pool:
++	gen_pool_destroy(core->np_iova);
++	core->np_iova = NULL;
++err_detach:
++	iommu_detach_device(domain, &pdev->dev);
++err_domain:
++	iommu_domain_free(domain);
++err_unregister:
++	platform_device_unregister(pdev);
++	of_node_put(np);
++	return ret;
++}
++
++void iris_non_pixel_init(struct iris_core *core)
++{
++	int ret = iris_non_pixel_setup(core);
++
++	if (ret)
++		dev_warn(core->dev,
++			 "non-pixel context unavailable (%d): hardware encoding disabled\n", ret);
++}
++
++void iris_non_pixel_deinit(struct iris_core *core)
++{
++	struct device_node *np;
++
++	if (!core->np_dev)
++		return;
++
++	np = core->np_dev->of_node;
++	gen_pool_destroy(core->np_iova);
++	iommu_detach_device(core->np_domain, core->np_dev);
++	iommu_domain_free(core->np_domain);
++	platform_device_unregister(to_platform_device(core->np_dev));
++	of_node_put(np);
++	core->np_dev = NULL;
++	core->np_domain = NULL;
++	core->np_iova = NULL;
++}
++
++bool iris_non_pixel_wants(struct iris_core *core, struct iris_buffer *buf, bool encoder)
++{
++	return core->np_required && encoder && buf->type == BUF_ARP;
++}
++
++static int iris_non_pixel_share(struct iris_core *core, phys_addr_t phys, size_t size,
++				enum iris_np_share share)
++{
++	struct qcom_scm_vmperm perms[2];
++	u64 src = BIT(QCOM_SCM_VMID_HLOS);
++	unsigned int n = 0;
++
++	if (share == IRIS_NP_HLOS_RW_VM_RW)
++		perms[n++] = (struct qcom_scm_vmperm){ QCOM_SCM_VMID_HLOS, QCOM_SCM_PERM_RW };
++	else if (share == IRIS_NP_HLOS_R_VM_RW)
++		perms[n++] = (struct qcom_scm_vmperm){ QCOM_SCM_VMID_HLOS, QCOM_SCM_PERM_READ };
++	perms[n++] = (struct qcom_scm_vmperm){ core->np_vmid, QCOM_SCM_PERM_RW };
++
++	return qcom_scm_assign_mem(phys, size, &src, perms, n);
++}
++
++static int iris_non_pixel_unshare(struct iris_core *core, phys_addr_t phys, size_t size,
++				  enum iris_np_share share)
++{
++	struct qcom_scm_vmperm perm = { QCOM_SCM_VMID_HLOS, QCOM_SCM_PERM_RWX };
++	u64 src = BIT(core->np_vmid);
++
++	if (share != IRIS_NP_VM_ONLY)
++		src |= BIT(QCOM_SCM_VMID_HLOS);
++
++	return qcom_scm_assign_mem(phys, size, &src, &perm, 1);
++}
++
++int iris_non_pixel_alloc(struct iris_core *core, struct iris_buffer *buf)
++{
++	enum iris_np_share share = READ_ONCE(non_pixel_share);
++	size_t size = PAGE_ALIGN(buf->buffer_size);
++	unsigned int order = get_order(size);
++	dma_addr_t dma;
++	struct page *page;
++	unsigned long iova;
++	phys_addr_t phys;
++	int ret;
++
++	/* Without it the firmware's first frame would reset the SoC */
++	if (!core->np_domain)
++		return -ENODEV;
++	if (share >= IRIS_NP_SHARE_MAX)
++		return -EINVAL;
++
++	page = alloc_pages(GFP_KERNEL | __GFP_ZERO, order);
++	if (!page)
++		return -ENOMEM;
++	phys = page_to_phys(page);
++	size = PAGE_SIZE << order;
++
++	/* Push the zeroes out of the CPU caches before the device owns it */
++	dma = dma_map_page(core->dev, page, 0, size, DMA_BIDIRECTIONAL);
++	if (dma_mapping_error(core->dev, dma)) {
++		ret = -ENOMEM;
++		goto err_free;
++	}
++	dma_unmap_page(core->dev, dma, size, DMA_BIDIRECTIONAL);
++
++	ret = iris_non_pixel_share(core, phys, size, share);
++	if (ret) {
++		dev_err(core->dev, "non-pixel: assign to VM %u (mode %u) failed: %d\n",
++			core->np_vmid, share, ret);
++		goto err_free;
++	}
++
++	iova = gen_pool_alloc(core->np_iova, size);
++	if (!iova) {
++		ret = -ENOMEM;
++		goto err_unshare;
++	}
++
++	ret = iommu_map(core->np_domain, iova, phys, size, IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);
++	if (ret)
++		goto err_iova;
++
++	buf->kvaddr = page_address(page);
++	buf->device_addr = iova;
++	buf->non_pixel = true;
++	buf->np_share = share;
++	dev_info(core->dev, "non-pixel: persist %zu bytes at %#lx (mode %u)\n", size, iova, share);
++
++	return 0;
++
++err_iova:
++	gen_pool_free(core->np_iova, iova, size);
++err_unshare:
++	if (iris_non_pixel_unshare(core, phys, size, share)) {
++		dev_err(core->dev, "non-pixel: can't reclaim %pa, leaking it\n", &phys);
++		return ret;
++	}
++err_free:
++	__free_pages(page, order);
++	return ret;
++}
++
++void iris_non_pixel_free(struct iris_core *core, struct iris_buffer *buf)
++{
++	size_t size = PAGE_SIZE << get_order(PAGE_ALIGN(buf->buffer_size));
++	phys_addr_t phys = virt_to_phys(buf->kvaddr);
++
++	iommu_unmap(core->np_domain, buf->device_addr, size);
++	gen_pool_free(core->np_iova, buf->device_addr, size);
++
++	if (iris_non_pixel_unshare(core, phys, size, buf->np_share)) {
++		dev_err(core->dev, "non-pixel: can't reclaim %pa, leaking it\n", &phys);
++		return;
++	}
++	free_pages((unsigned long)buf->kvaddr, get_order(size));
++}
+--- /dev/null
++++ b/drivers/media/platform/qcom/iris/iris_non_pixel.h
+@@ -0,0 +1,22 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Secure non-pixel context bank: the gen1 (vpu2) encoder firmware on SM8350
++ * reaches its persist buffer through the secure non-pixel stream ID, even in
++ * non-secure sessions.
++ */
++
++#ifndef __IRIS_NON_PIXEL_H__
++#define __IRIS_NON_PIXEL_H__
++
++#include <linux/types.h>
++
++struct iris_core;
++struct iris_buffer;
++
++void iris_non_pixel_init(struct iris_core *core);
++void iris_non_pixel_deinit(struct iris_core *core);
++bool iris_non_pixel_wants(struct iris_core *core, struct iris_buffer *buf, bool encoder);
++int iris_non_pixel_alloc(struct iris_core *core, struct iris_buffer *buf);
++void iris_non_pixel_free(struct iris_core *core, struct iris_buffer *buf);
++
++#endif
+--- a/drivers/media/platform/qcom/iris/iris_probe.c
++++ b/drivers/media/platform/qcom/iris/iris_probe.c
+@@ -14,6 +14,7 @@
+ 
+ #include "iris_core.h"
+ #include "iris_ctrls.h"
++#include "iris_non_pixel.h"
+ #include "iris_vidc.h"
+ 
+ static int iris_init_icc(struct iris_core *core)
+@@ -254,6 +255,7 @@
+ 	cancel_delayed_work_sync(&core->sys_error_handler);
+ 
+ 	iris_core_deinit(core);
++	iris_non_pixel_deinit(core);
+ 
+ 	video_unregister_device(core->vdev_dec);
+ 	video_unregister_device(core->vdev_enc);
+@@ -356,11 +358,15 @@
+ 	dma_set_max_seg_size(&pdev->dev, DMA_BIT_MASK(32));
+ 	dma_set_seg_boundary(&pdev->dev, DMA_BIT_MASK(32));
+ 
++	iris_non_pixel_init(core);
++
+ 	pm_runtime_set_autosuspend_delay(core->dev, AUTOSUSPEND_DELAY_VALUE);
+ 	pm_runtime_use_autosuspend(core->dev);
+ 	ret = devm_pm_runtime_enable(core->dev);
+-	if (ret)
++	if (ret) {
++		iris_non_pixel_deinit(core);
+ 		goto err_vdev_unreg_enc;
++	}
+ 
+ 	return 0;
+ 
+--- a/drivers/media/platform/qcom/iris/iris_venc.c
++++ b/drivers/media/platform/qcom/iris/iris_venc.c
+@@ -465,6 +465,9 @@
+ {
+ 	int ret;
+ 
++	inst->enc_ts_count = 0;
++	inst->enc_ts_next = 0;
++
+ 	ret = iris_set_properties(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
+ 	if (ret)
+ 		return ret;

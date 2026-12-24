@@ -241,7 +241,6 @@ in
   ];
 
   boot.blacklistedKernelModules = [
-    "snd_soc_cs35l41" "snd_soc_cs35l41_i2c" "snd_soc_cs35l41_lib"
     "pmic_glink_altmode"
   ];
   systemd.services.venus-rtc-restore = {
@@ -895,7 +894,6 @@ in
     "dm-mod"
   ];
   boot.kernelModules = lib.mkAfter [ "msm" "panel-xiaomi-venus-k2" "system_heap" "qcom-iris" ];
-  # 本板 VPU 由 qcom-venus（sm8350-venus）接管，见 venus-fleet.nix。
 
   hardware.graphics = {
     enable = true;

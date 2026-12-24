@@ -1,0 +1,127 @@
+--- a/drivers/power/supply/qcom_battmgr.c
++++ b/drivers/power/supply/qcom_battmgr.c
+@@ -9,6 +9,7 @@
+ #include <linux/module.h>
+ #include <linux/mutex.h>
+ #include <linux/nvmem-consumer.h>
++#include <linux/of.h>
+ #include <linux/of_device.h>
+ #include <linux/power_supply.h>
+ #include <linux/property.h>
+@@ -74,6 +75,7 @@
+ #define BATT_CHG_CTRL_EN		24
+ #define BATT_CHG_CTRL_START_THR		25
+ #define BATT_CHG_CTRL_END_THR		26
++#define BATT_XIAOMI_CONSTANT_CURRENT	27
+ 
+ #define BATTMGR_USB_PROPERTY_GET	0x32
+ #define BATTMGR_USB_PROPERTY_SET	0x33
+@@ -278,7 +280,7 @@
+ 	int power_now;
+ 	unsigned int voltage_now;
+ 	unsigned int voltage_ocv;
+-	unsigned int temperature;
++	int temperature;
+ 	unsigned int resistance;
+ 	unsigned int soh_percent;
+ 
+@@ -325,6 +327,7 @@
+ 	struct completion ack;
+ 
+ 	bool service_up;
++	bool sm8350_xiaomi_prop_map;
+ 
+ 	struct qcom_battmgr_info info;
+ 	struct qcom_battmgr_status status;
+@@ -452,6 +455,41 @@
+ 	[POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD] = BATT_CHG_CTRL_END_THR,
+ };
+ 
++static int qcom_battmgr_sm8350_to_wire_prop(const struct qcom_battmgr *battmgr,
++					  unsigned int prop)
++{
++	if (!battmgr->sm8350_xiaomi_prop_map)
++		return prop;
++
++	if (prop < BATT_TEMP)
++		return prop;
++
++	/* Xiaomi ADSP charger_pd inserts BATT_CONSTANT_CURRENT at wire ID 12. */
++	if (prop <= BATT_POWER_AVG)
++		return prop + 1;
++
++	return -EOPNOTSUPP;
++}
++
++static unsigned int
++qcom_battmgr_sm8350_from_wire_prop(const struct qcom_battmgr *battmgr,
++				   unsigned int wire_prop)
++{
++	if (!battmgr->sm8350_xiaomi_prop_map)
++		return wire_prop;
++
++	if (wire_prop < BATT_TEMP)
++		return wire_prop;
++
++	if (wire_prop == BATT_TEMP)
++		return BATT_XIAOMI_CONSTANT_CURRENT;
++
++	if (wire_prop <= BATT_POWER_AVG + 1)
++		return wire_prop - 1;
++
++	return wire_prop;
++}
++
+ static int qcom_battmgr_bat_sm8350_update(struct qcom_battmgr *battmgr,
+ 					  enum power_supply_property psp)
+ {
+@@ -464,6 +502,11 @@
+ 	prop = sm8350_bat_prop_map[psp];
+ 
+ 	mutex_lock(&battmgr->lock);
++	ret = qcom_battmgr_sm8350_to_wire_prop(battmgr, prop);
++	if ((int)ret < 0) {
++		mutex_unlock(&battmgr->lock);
++		return (int)ret;
++	}
+ 	ret = qcom_battmgr_request_property(battmgr, BATTMGR_BAT_PROPERTY_GET, prop, 0);
+ 	mutex_unlock(&battmgr->lock);
+ 
+@@ -1408,7 +1451,7 @@
+ 
+ 	switch (opcode) {
+ 	case BATTMGR_BAT_PROPERTY_GET:
+-		property = le32_to_cpu(resp->intval.property);
++		property = qcom_battmgr_sm8350_from_wire_prop(battmgr, le32_to_cpu(resp->intval.property));
+ 		if (property == BATT_MODEL_NAME) {
+ 			if (payload_len != sizeof(resp->strval)) {
+ 				dev_warn(battmgr->dev,
+@@ -1462,10 +1505,14 @@
+ 		case BATT_CURR_NOW:
+ 			battmgr->status.current_now = le32_to_cpu(resp->intval.value);
+ 			break;
+-		case BATT_TEMP:
+-			val = le32_to_cpu(resp->intval.value);
+-			battmgr->status.temperature = DIV_ROUND_CLOSEST(val, 10);
++		case BATT_XIAOMI_CONSTANT_CURRENT:
+ 			break;
++		case BATT_TEMP: {
++			s32 temp = (s32)le32_to_cpu(resp->intval.value);
++
++			battmgr->status.temperature = DIV_ROUND_CLOSEST(temp, 10);
++			break;
++		}
+ 		case BATT_TECHNOLOGY:
+ 			battmgr->info.technology = le32_to_cpu(resp->intval.value);
+ 			break;
+@@ -1685,6 +1732,10 @@
+ 	else
+ 		battmgr->variant = QCOM_BATTMGR_SM8350;
+ 
++	if (battmgr->variant == QCOM_BATTMGR_SM8350 &&
++	    of_machine_is_compatible("xiaomi,venus"))
++		battmgr->sm8350_xiaomi_prop_map = true;
++
+ 	ret = qcom_battmgr_charge_control_thresholds_init(battmgr);
+ 	if (ret < 0)
+ 		return dev_err_probe(dev, ret,

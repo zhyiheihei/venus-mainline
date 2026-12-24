@@ -1,0 +1,22 @@
+--- a/arch/arm64/boot/dts/qcom/sm8350.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8350.dtsi
+@@ -5,6 +5,7 @@
+ 
+ #include <dt-bindings/interconnect/qcom,sm8350.h>
+ #include <dt-bindings/interrupt-controller/arm-gic.h>
++#include <dt-bindings/firmware/qcom,scm.h>
+ #include <dt-bindings/clock/qcom,dispcc-sm8350.h>
+ #include <dt-bindings/clock/qcom,dsi-phy-28nm.h>
+ #include <dt-bindings/clock/qcom,gcc-sm8350.h>
+@@ -2790,6 +2791,11 @@
+ 
+ 			status = "disabled";
+ 
++			iris_non_pixel: non-pixel {
++				iommus = <&apps_smmu 0x2104 0x400>;
++				qcom,iommu-vmid = <QCOM_SCM_VMID_CP_NON_PIXEL>;
++			};
++
+ 			iris_opp_table: opp-table {
+ 				compatible = "operating-points-v2";
+ 

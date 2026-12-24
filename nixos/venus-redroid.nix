@@ -16,7 +16,6 @@ in
         "/dev/socket" = [ "mode=0755" ];
       };
       volumes = [
-        "/dev/dri:/dev/dri"
         "/dev/video0:/dev/video0"
         "/dev/video1:/dev/video1"
         "/dev/dma_heap:/dev/dma_heap"

@@ -1,39 +1,26 @@
 # venus-mainline 约定
 
-小米 11（venus / SM8350）的 standalone NixOS。目标是系统跑通、WiFi 可用、串口可用，
-日志里不留异常。fleet 角色在本机 standalone 清零前不碰。
+小米 11（venus / SM8350）的 standalone NixOS，同时以 `nixosModules.venus` 供 nixos-config 的 fleet 主机使用。目标是系统跑通、WiFi 可用、串口可用、日志里不留异常。
 
-## 当前状态（2026-11-19，里程碑 M3：fleet 文件系统布局 + WiFi + 串口）
+## 当前状态（2026-12-24，里程碑 M10：Venus 硬编 + reDroid）
 
-**系统是 NixOS 26.11，rootfs 改成 fleet 同款布局**（`/` = tmpfs，`/nix` = btrfs label
-`NIXOS_NIX`、`compress-force=zstd`），`/nix` 已扩到整块 224G。闭包
-`3rp120jslmjzwf7nr256wf19haadgjs2`，boot.img md5 `dad167af087c9d9cc5d59e97b033e324`
-（= `/nix/persistent/boot-milestone.img`，deadman 的回滚目标；`.closure` 同目录）。
+设备当前运行 fleet 闭包 `fjhbri89kd9xcx9nq988n71xvrfn5kcm-nixos-system-venus-27.05pre1143916.23bf3288d87f`
+（内核 7.3.11），boot.img md5 `8e6a22c92f04e3407ea99cc778431434`；`/nix` 已扩到整盘（229G），
+另有 6 GiB 加密 swap `sda29`（M9）。
 
-2026-11-21 起 GPU 也通了（里程碑 M6）：Adreno 660 在 stage-2 载入 `qcom/a660_{sqe.fw,gmu.bin,zap.mdt}`，
-`vulkaninfo` 报 `Turnip Adreno (TM) 660`，`glmark2-es2-drm` Score **188**（多数场景 190~230 FPS）。
-闭包 `i92ci8lcb…`、boot.img `7cc56d7dca7109948e5106f7d74a178b`、DTB
-`51c4f6dd3d4cbfc5e95e86a30464dbf2`（上一份 `527c521e…`）；细节见 `docs/milestones.md` 的 M6。
+能力：tmpfs `/` + btrfs `/nix`、WiFi、USB 串口、Adreno 660 GPU（M6）、modem（M8）、
+Venus H.264 硬编 + reDroid 容器（M10）。详情与证据见 `docs/milestones.md`。
 
-2026-11-19 冷启动实测（日志 `~/venus-logs/20261119-1600/`，设备侧
-`/nix/persistent/venus-debug/journal-b.log`）：
+reDroid 硬件缺口（尚未做）：音频（无声卡）、相机、传感器；触觉/NFC/蓝牙只到宿主机内核，
+未透传容器；VAAPI 驱动仅 32 位，解码/HEVC/录制未验证。
 
-| 能力 | 实测 |
-|---|---|
-| 文件系统 | `/` tmpfs `size=80%,mode=755`；`/nix` btrfs `compress-force=zstd:3,autodefrag`，225G 可用 221G |
-| WiFi（WCN6851） | `wlan0 UP 192.168.0.68/24`；SSID `moli-1004-backup` **freq 5300（ch60）**；2401.9 MBit/s / 160MHz / HE-MCS11 / NSS2；signal -31 dBm；fw `0x11008104`；`MHI_CB_EE_RDDM` = 0 |
-| 系统 | `systemctl --failed` = 0；`/run/current-system` = `/run/booted-system` = `3rp120js…` |
-| USB 串口 | stage-2 也活着：`/sys/class/udc/*/state` = `configured`、`/dev/ttyGS0` 存在、Windows `COM3` 可用 |
-| PCIe | dmesg 里 `qcom-pcie` 17 行 |
+**两条调试通道**：WiFi SSH `root@192.168.0.68`（fleet 2222 / standalone 22）+ 串口
+`tools/serial.sh`（备用，root shell 需在 ttyGS0 上输密码；`venus` 用户可无密码 sudo）。
 
-**两条调试通道**：WiFi SSH `root@192.168.0.68`（主）+ 串口 `tools/serial.sh`（备用，root shell 需
-在 ttyGS0 上输密码；`venus` 用户可无密码 sudo）。
+M7 起部署不再需要 fastboot：闭包自带 `venus-boot.img`，激活时 `venus-boot-sync` 写 `boot_b`
+再 `boot_a` 并各自读回 md5，日志 `/nix/persistent/venus-boot-sync.log`；日常部署见第 3 节。
 
-部署已不需要 fastboot：`nix copy --to ssh://root@192.168.0.68 <closure>` →
-`dd if=<boot.img> of=/dev/disk/by-partlabel/boot_b bs=1M conv=fsync`（读回校验 md5）→
-`nix-env -p /nix/var/nix/profiles/system --set <closure>` → `reboot`。deadman 回滚用的也是这条 dd。
-
-容易重踩的坑（前四条 11-18 记，后四条 11-19 记）：
+容易重踩的坑（前四条 11-18 记，后八条 11-19 至 12-24 记）：
 
 1. `systemd-networkd` **每个 link 只用一个 `.network` 文件**（按文件名取第一个匹配）。
    把 MAC 放 `10-wlan0`、IPv4 放 `20-wlan0` 时只会应用前者 → 只有 IPv6、没有 IPv4 → 看起来
@@ -143,8 +130,8 @@
 
 | state | 含义 | 下一步 |
 |---|---|---|
-| `venus`（ssh 22） | 里程碑 M2：26.11 + WiFi 可用 | 可 SSH，走第 3 节 |
-| `fleet`（ssh 2222） | fleet 系统 | 同上（fleet 清零前不使用） |
+| `venus`（ssh 22） | standalone 系统（M3 起） | 可 SSH，走第 3 节 |
+| `fleet`（ssh 2222） | fleet 系统（当前设备即此） | 同上 |
 | `fastboot` | Windows `fastboot devices` 有序列号 | 只能做第 2 节允许的动作 |
 | `booting` | 有 ping 无 ssh | 等满 2 分钟再判 |
 | `none` | ping/ssh/fastboot 全无 | 先 `win-probe.sh`；要动手才请用户进 fb |
@@ -212,9 +199,9 @@
 
 - 优先 ml-builder 全速（客户端 `cores = 28`）；aarch64 原生打包步骤才派 opi5p，压到 4 jobs。
 - fleet 闭包用的是预编译内核（`nixos/kernel-prebuilt.nix`），**不带 `dtbs/`**，所以给 fleet 打
-  boot.img 必须显式 `--dtb <file>`。DTB 可以从本仓库 DTS 单独复现，与内核 kbuild 产物逐字节一致
-  （2026-11-21 用旧 DTS 验证过 md5 `527c521e…`）：
-  `gcc -E -nostdinc -I kernel/linux-7.2.6/include -I kernel/linux-7.2.6/arch/arm64/boot/dts -I kernel/linux-7.2.6/arch/arm64/boot/dts/qcom -undef -D__DTS__ -x assembler-with-cpp -o /tmp/x.dts kernel/venus/sm8350-xiaomi-venus.dts && dtc -I dts -O dtb -o out/dtb /tmp/x.dts`
+  boot.img 必须显式 `--dtb <file>`。DTB 可以从本仓库 DTS 单独复现，与内核 kbuild 产物逐字节一致：
+  `gcc -E -nostdinc -I kernel/linux-7.3.11/include -I kernel/linux-7.3.11/arch/arm64/boot/dts -I kernel/linux-7.3.11/arch/arm64/boot/dts/qcom -undef -D__DTS__ -x assembler-with-cpp -o /tmp/x.dts kernel/venus/sm8350-xiaomi-venus.dts && dtc -I dts -O dtb -o out/dtb /tmp/x.dts`
+  （`kernel/linux-<版本>` 是本地解出的内核源码树，不进 git）
 - 缓存只用 ncps；`builders-use-substitutions = false`。
 - 构建失败先读完整 `nix log`，不做无诊断重试。
 - 长构建主动报进度（在编什么、负载、剩余大件）。
@@ -249,6 +236,8 @@
 - 提交与推送：提交可随时做；推送前说明会触发什么（`nixos-config` 的 master 推送会跑
   CI 的 dnscontrol，可能动线上 DNS）。部署仍需单独授权。
 - 每轮设备实验结束后必须回写 `docs/experiments.md`；工具或规矩有变化同步更新本文件。
+- 内核板级差异统一放 `kernel/venus/patches/*.patch`（上游 7.3.11 基线），`nixos/linux-source.nix`
+  在通用补丁脚本之后用 `patch -p1` 应用；不要再把整文件拷进 `kernel/venus/src`。
 ## 13. 历史遗留事实（旧文档里仍然有效的部分）
 
 - 设备是新机 **12GB 内存**（旧 8GB 机已报废）。槽位 a=Android(EvoX)、b=NixOS，本项目只用 b。
@@ -266,9 +255,10 @@
 - DTS 里"为硬件而改"的只有内存布局（12GB 机型）：`memory {}` 交给 ABL 注入、`removed_mem`
   0xa000000、`cont_splash`/`framebuffer` 0xea600000、`dfps_data_mem` @0xec900000、
   `xbl_aop_mem` 0x80600000+0x260000。
-- 厂商固件默认不进 git；例外两个：`nixos/firmware/ath11k/WCN6855/hw1.1/`（4MB，上游
-  linux-firmware 只有 hw2.0/hw2.1）与 `nixos/firmware/qcom/a660_*`（约 120KB，上游只有 sqe/gmu，
-  没有 a660 的 zap）。其余（qca 蓝牙、ADSP）只在本机工作区，`tools/extract-firmware.sh` 负责重取。内核产物一律不进 git。
+- 厂商固件默认不进 git；例外三个：`nixos/firmware/ath11k/WCN6855/hw1.1/`（4MB，上游
+  linux-firmware 只有 hw2.0/hw2.1）、`nixos/firmware/qcom/a660_*`（约 120KB，上游只有 sqe/gmu，
+  没有 a660 的 zap）与 `nixos/firmware/qcom/vpu/vpu20_4v.mbn`（2MB，小米签名 VPU 固件）。
+  其余（qca 蓝牙、ADSP）只在本机工作区，`tools/extract-firmware.sh` 负责重取。内核产物一律不进 git。
 - `nixos/configuration.nix` 的 WiFi `psk` 只提交占位符，明文留在工作区。
 - 内核红线：不设 `CONFIG_INITRAMFS_SOURCE`（内嵌 initramfs 会遮住 nixpkgs 的 `/bin`）。
 
@@ -318,8 +308,8 @@ early boot（`/nix/persistent` 零写入、无串口、无网，只能人工进 
   `dtbo_a`/`dtbo_b` 都是 24MB 全零。b 槽起不来时 ABL 的失败计数会回落到 a 槽 —— 不必人工按键。
 - 写槽位**不需要 fastboot**：`dd if=/nix/persistent/boot-milestone.img of=/dev/disk/by-partlabel/boot_a bs=1M conv=fsync`
   后必须 `head -c <size> /dev/disk/by-partlabel/boot_a | md5sum` 读回校验（ABL 接受 dd 写入的 boot）。
-- 分区表：Android 侧 `cust`/`super`/`vbmeta_system_a,b`/`bk010`/`rescue` 已删除，`userdata` 吃掉整盘
-  剩余空间（234.24 GiB）。原始表备份在 `~/venus-backup/2026-11-19/table.dump`，可 `sfdisk /dev/sda <` 整体还原。
+- 分区表：Android 侧 `cust`/`super`/`vbmeta_system_a,b`/`bk010`/`rescue` 已删除，M9 又加了 6 GiB
+  加密 swap 分区 `sda29`，`userdata` 为 228.2 GiB。原始表备份在 `~/venus-backup/2026-11-19/table.dump`，可 `sfdisk /dev/sda <` 整体还原。
   **不要再动分区表**；真要动，先备份 `sfdisk -d /dev/sda` 并确认 `getvar partition-size:userdata` 已生效。
 - 刷写顺序：**小的先**（boot_a/boot_b），每步之间留 15~40 秒让 UFS flush，最后才刷大分区（userdata）。
   反过来会让 `Writing 'boot_*'` 挂死并把设备留在僵死的 `????????????` fastboot。
@@ -345,7 +335,7 @@ early boot（`/nix/persistent` 零写入、无串口、无网，只能人工进 
 - 注意：**boot.img 里的 `init=` 是写死的**。切了 profile 但没重做 boot.img，设备仍会启动旧闭包
   （实测：profile 指 y7qa61hf、booted 仍是 xi43x42l）。换闭包必须重生成 boot.img 并 dd 两个槽。
 
-## 14. GitHub 访问（超时就走代理）
+## 19. GitHub 访问（超时就走代理）
 
 本网到 GitHub 经常超时（`OpenSSL ... unexpected eof`、`Repository not found` 之类）。可用代理是
 V2Ray（`helpers/proxy.nix` 里的 `outboundProxy`）：`socks5h://192.168.0.62:1080`（opi5p），

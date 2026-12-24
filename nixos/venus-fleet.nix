@@ -71,7 +71,7 @@ in
   # msm 与面板驱动必须在 stage-2 加载（固件在 /run/current-system/firmware，initrd 里没有），
   # 同时列进 boot.kernelModules 让 pruneKernelModules 保留它们。mkForce 仍然挡住 fleet
   # 组件塞进来的整批模块。SM8350 硬件视频编码走 qcom-iris（上游 iris 驱动 + SM8350
-  # secure non-pixel 上下文与编码器参数适配，源码经 kernel/venus/src 原生覆盖）。
+  # secure non-pixel 上下文与编码器参数适配，源码改动见 kernel/venus/patches）。
   boot.kernelModules = lib.mkForce [
     "msm"
     "panel-xiaomi-venus-k2"
@@ -82,7 +82,7 @@ in
     "qrtr_smd"
     "rmnet"
   ];
-boot.initrd.kernelModules = lib.mkAfter [
+  boot.initrd.kernelModules = lib.mkAfter [
     "qcom-refgen-regulator"
     "cec"
     "drm_display_helper"

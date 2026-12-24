@@ -2,7 +2,10 @@
 
 纪律见 `AGENTS.md` §6（单变量）与 §7（日志）。六件套 md5 缺一项即视为无效实验。
 
-## 当前状态（2026-11-13 21:20）
+## 当前状态
+
+本文件是实验登记流水，最新条目在末尾；里程碑与当前设备状态见 `docs/milestones.md`（最新 M10）
+与 `AGENTS.md`。下面 2026-11-13 的状态表保留作历史。
 
 | 项 | 值 |
 |---|---|
@@ -300,3 +303,24 @@ L3 成立（闭包 `3mfcjjfp…`，`Loaded GMU firmware v3.1.8`、`wlan0 UP 192.
 - G1 `stat -c %s` 对符号链接返回 58 → `image too small (58 bytes), skip`，未写槽（fail-safe 正确）。
 - G2 首次 colmena apply 在激活阶段 `Could not acquire lock`（exit 11），手动 `switch-to-configuration
   switch` 返回 0，重跑成功。结论：两次激活重叠，与配置无关。
+
+## M9（2026-12-10）：加密 swap（sda29）+ fastboot 恢复
+
+| 项 | 值 |
+|---|---|
+| 改动 | 分区表尾部加 6 GiB swap `sda29`；persistent userdata 缩到 228.2G；swap 用 `randomEncryption`（dm-crypt plain），激活后 `/dev/dm-0` 6G，`zram0` 关闭 |
+| 六件套 | 闭包 `iay2vr6hpnq45p0lpvv72gaccg9zgbk9-nixos-system-venus-27.05pre1131287.78cc855faf43`；boot.img `12ed4dd5f0cf481cb09a61ec7f026723`；与上一版仅 ramdisk +896KB |
+| 结果 | `venus-boot-sync.log` 写两槽并 verified；重启后 `/run/booted-system` 为新闭包，`swapon --show` = `/dev/dm-0 6G`，`zramctl` 空 |
+| 故障 | 09:39 重启进 fastboot（`current-slot:a`、`slot-unbootable:a:yes`、`slot-retry-count:a:0`）；用上一版镜像 `a68ebb02…` fastboot flash boot_a/b + `set_active a` 恢复；步骤见 `docs/milestones.md` M9 |
+
+## M10（2026-12-24）：SM8350 Venus 硬件 H.264 编码接入 reDroid / scrcpy
+
+| 项 | 值 |
+|---|---|
+| 唯一变量 | 内核/板级接入 `qcom-iris`（CP_NON_PIXEL IOMMU VMID 共享 + 编码器参数适配）+ 32 位 VAAPI 驱动挂载 |
+| 固件/设备 | `qcom/vpu/vpu20_4v.mbn`；`/dev/video0` = `qcom-iris-decoder`，`/dev/video1` = `qcom-iris-encoder` |
+| 验证 | 直接 V4L2 1280×720 NV12 编码 30/30 帧，109,131 字节 H.264（ffprobe High/level 41）；`vaInitialize`/`vaEndPicture` 成功；scrcpy 720×1280@60 `--no-audio` rc=0，logcat 走 `OMX.redroid.h264.encoder` |
+| 闭包 / 镜像 | `fjhbri89kd9xcx9nq988n71xvrfn5kcm-nixos-system-venus-27.05pre1143916.23bf3288d87f` / boot.img `8e6a22c92f04e3407ea99cc778431434`（与上一版相同，未写槽） |
+| 已知限制 | `scrcpy --record` / `screenrecord` 写 MP4 缺独立 CSD 失败；VAAPI 仅 32 位；解码/HEVC 未验证 |
+
+证据与完整表格见 `docs/milestones.md` M10 与提交 `0252569`。

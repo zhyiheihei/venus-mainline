@@ -697,3 +697,19 @@ UCM2 配置随闭包落到 `/etc/alsa/ucm2`，`ALSA_CONFIG_UCM2` 走会话环境
 被 Android health HAL 判为电池过热，system_server 发 `shutdown,thermal,battery`）。
 修复后镜像 ID `1ee0f510fc0d`，`podman-redroid` active/running，`sys.boot_completed=1`，
 `adb -s 192.168.0.68:5555 shell getprop sys.boot_completed` = 1；设备残留临时文件已清理。
+
+## M15（2026-12-25）：reDroid 切官方 redroid Android 14 镜像
+
+旧 `nvt1904` 自定义镜像下，崩铁（`com.miHoYo.hkrpg`）触发 Adreno GPU fault
+（`gpu fault ring 0 fence ... status 00800005`、`hangcheck recover!`、offending task
+`UnityGfxDeviceW`/`surfaceflinger`），应用停在黑屏。改为官方镜像
+`docker.io/redroid/redroid:14.0.0-latest`（digest `7eb65a01b9efbd8379e24ef57305fd750d602cc01c1687805b8fabb13edebfb8`），
+并用 `androidboot.fake_battery=1` 避免宿主 `qcom-battmgr-bat/temp=300000` 被健康 HAL 误判为过热。
+
+分支 `experiment/omnipha-upstream` 提交 `8ba0dd1`；闭包
+`i0jw2ymdfycp98yv1w4p4izgxyg6s7hl-nixos-system-venus-27.05pre1143916.23bf3288d87f`
+（boot.img 未变 `ee10925ae5f3611aa82320b6294cb334`，仅 `--no-reboot` 切换 userspace）。
+验证：`sys.boot_completed=1`、`ro.build.version.release=14`、fingerprint
+`redroid/redroid_arm64/redroid_arm64:14/UD2A.240505.001.W1/...`；崩铁启动通过警告页到
+标题/载入画面（`~/.cache/ai-agent/official-hkrpg2.png`），切换后内核无新的 GPU fault/
+hangcheck。设备旧 `nvt1904` 镜像与本机构建缓存已清理。

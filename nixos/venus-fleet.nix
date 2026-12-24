@@ -112,6 +112,10 @@ in
       enable = "network";
       enableConfinement = false;
     };
+    hexagonrpcd = {
+      enable = true;
+      enableConfinement = false;
+    };
   };
 
   systemd.services.rmtfs.serviceConfig = {

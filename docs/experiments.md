@@ -344,3 +344,13 @@ L3 成立（闭包 `3mfcjjfp…`，`Loaded GMU firmware v3.1.8`、`wlan0 UP 192.
 | 验证 | 重启后 7.3.8，`systemctl --failed`=0；adsp/modem/slpi running；`card 0 [X11]`；UCM HiFi rc=0；aplay/arecord rc=0；回环 rec1f ch0 1kHz amp=250.4 vs 基线 0.1；WiFi 5300/SSID `moli-1004-backup` |
 | 日志位置 | `~/.cache/ai-agent/final-verify.txt`、`audio-up-loop.txt`、`deploy-branch3.log`、`audio-test/rec1f.wav` |
 | 结论 | 上游 7.3.8 + NixOS 适配可启动并复刻音频单元；MBHC 启动报错、顶麦 ch1 为 0 与上游一致；旧 peripheral 串口 workaround 按用户决定不保留 |
+
+## M13（2026-12-25）：批量接入上游 omnipha 已验证配置
+
+| 项 | 值 |
+|---|---|
+| 唯一变量 | 不再逐硬件推进，直接启用 omnipha defconfig/rootfs 对应配置（蓝牙、GNSS、SLPI sensors、FP/TEE、触感、IR、NFC、相机、电源/UCSI） |
+| 闭包 / 镜像 | `91s6cmrspzv58d8lk2znhymk4kis3w4s-nixos-system-venus-27.05pre1143916.23bf3288d87f` / `boot.img` `be265b98ef826297d98f42485e105759`（与 1b9m 相同，两槽读回校验） |
+| 验证 | BT public-addr Powered yes；GNSS qmicli standalone；sensors 枚举 accel/gyro/mag/ALS/pressure，accel stream 5 帧；Goodix/TEE/触感/IR/NFC/相机 video0-16+/battmgr/UCSI 节点均在；音频/WiFi/三 remoteproc 回归通过 |
+| 已知遗留 | ALS stream 触发 SLPI `SNS_SEE_I_*` 崩溃（疑 vendor sensor config v4 与 persist registry v6 不匹配）；iio-sensor-proxy claim light SEGV；压力 live stream 未在稳定窗口验证；并发 colmena 把 /run/current-system 切到 897f（booted 仍 91s6） |
+| 日志位置 | `~/.cache/ai-agent/batch-verify1.txt`、`batch-verify2.txt`、`sensor-verify2.txt`、`sensor-test2.txt`、`cam-topo2.txt` |

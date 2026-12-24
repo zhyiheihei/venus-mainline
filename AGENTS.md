@@ -2,22 +2,25 @@
 
 小米 11（venus / SM8350）的 standalone NixOS，同时以 `nixosModules.venus` 供 nixos-config 的 fleet 主机使用。目标是系统跑通、WiFi 可用、串口可用、日志里不留异常。
 
-## 当前状态（2026-12-24，里程碑 M12：上游 omnipha 7.3.8 音频单元复刻）
+## 当前状态（2026-12-25，里程碑 M13：批量接入上游 omnipha 7.3.8 已验证配置）
 
-当前工作分支 `experiment/omnipha-upstream`：内核源已是 `omnipha/linux-qualcomm-sm8350`
+当前工作分支 `experiment/omnipha-upstream`：内核源 `omnipha/linux-qualcomm-sm8350`
 （Linux 7.3.8，rev `57cdeee3146d2d67f95f132c4e6d30f9e89a5bc7`），本仓库只保留 NixOS 适配。
-设备当前运行 fleet 闭包 `y9vzgpm8j81wd83q8fhvpr3vcdf3vqpi-nixos-system-venus-27.05pre1143916.23bf3288d87f`
-（内核 7.3.8），boot.img md5 `1ad73f02d1f26502f06e05d818a58bbf`；`/nix` 整盘 229G，
-另有 6 GiB 加密 swap `sda29`（M9）。
+M13 闭包 `91s6cmrspzv58d8lk2znhymk4kis3w4s-nixos-system-venus-27.05pre1143916.23bf3288d87f`，
+boot.img md5 `be265b98ef826297d98f42485e105759`；`/nix` 整盘 229G，另有 6 GiB 加密 swap `sda29`（M9）。
 
-能力（本轮实测）：tmpfs `/` + btrfs `/nix`、WiFi、面板 + `stmfts_spi` 触摸、Adreno 660、modem、
-ADSP/SLPI remoteproc、LPASS/Bolero/WCD9385/双 CS35L41 音频 + UCM2（`card 0 [X11]`，
-1kHz 声学回环 amp 250.4 vs 基线 0.1）。`systemctl --failed` = 0。
-旧 7.3.11 闭包 `8kzrbghr…` 仅作对照；旧 USB peripheral/串口 workaround 不再保留
+能力（本轮实测）：WiFi、面板 + `stmfts_spi` 触摸、Adreno 660、modem、ADSP/SLPI remoteproc、
+音频 + UCM2（`card 0 [X11]`）、蓝牙（生成 public-addr 并上电）、GNSS（qmicli standalone）、
+SLPI sensors（`venus-ssc-probe --list` 枚举 accel/gyro/mag/ALS/pressure，accel stream 5 帧）、
+Goodix FP/TEE、aw8695 触感、IR（lirc0/rc0）、NFC（nfc0）、相机（media0 + video0..16 + ov13b10）、
+qcom-battmgr/UCSI。
+
+已知遗留：ALS stream 触发 SLPI `SNS_SEE_I_*` 崩溃（vendor sensor config version=4 vs persist registry version=6？）；
+iio-sensor-proxy claim light SEGV（PR #117 的 early-claim 补丁未接入）；压力 live stream 未稳定复验。
+并发提示：验证中途另一条全局 colmena apply 把 `/run/current-system` 切到 `897fvvd…` 并替换了
+`/etc/systemd/system` 单元链接（booted 仍 91s6）；并发 apply 结束后需重部署本分支闭包再复验。
+下一步：修复 sensor blob/ALS，接入 PR #117 的 iio-sensor-proxy 补丁，完成剩余硬件回归。旧 USB peripheral/串口 workaround 不再保留
 （串口只作 WiFi 未通前渠道，用户已确认）。
-
-下一步：按硬件单元逐个把 omnipha 已验证能力接入 NixOS（蓝牙、battery/charger、sensors/FP/触感/IR、
-NFC、GNSS、相机、视频/iris），并处理 `/lib/firmware` 兜底搜索路径下的 ADSP 固件分发。
 
 **两条调试通道**：WiFi SSH `root@192.168.0.68`（fleet 2222 / standalone 22）+ 串口
 `tools/serial.sh`（备用，root shell 需在 ttyGS0 上输密码；`venus` 用户可无密码 sudo）。

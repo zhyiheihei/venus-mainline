@@ -1,17 +1,23 @@
 # 交接文档（写给下一个接手的 agent）
 
-> **最新状态（2026-12-24，里程碑 M12）：上游 omnipha 7.3.8 + 音频单元复刻**
-> 内核源已换为 `omnipha/linux-qualcomm-sm8350`（Linux 7.3.8，rev `57cdeee`，分支 `experiment/omnipha-upstream`）。
-> 当前 fleet 闭包 `y9vzgpm8j81wd83q8fhvpr3vcdf3vqpi-nixos-system-venus-27.05pre1143916.23bf3288d87f`，
-> boot.img md5 `1ad73f02d1f26502f06e05d818a58bbf`。重启后实测：`systemctl --failed`=0；
-> adsp/modem/slpi running；`card 0 [X11]: sm8250 - Xiaomi Mi 11`；UCM HiFi、`aplay -D hw:0,0`、
-> `arecord -D hw:0,2` 均 rc=0；声学回环 rec1f ch0 1kHz amp=250.4 vs 基线 0.1；WiFi 5300/`moli-1004-backup`。
-> 细节见 `docs/milestones.md` 的 M7–M12。
+> **最新状态（2026-12-25，里程碑 M13）：批量接入 omnipha 7.3.8 已验证硬件配置**
+> 内核源 `omnipha/linux-qualcomm-sm8350`（Linux 7.3.8，rev `57cdeee`，分支 `experiment/omnipha-upstream`）。
+> M13 闭包 `91s6cmrspzv58d8lk2znhymk4kis3w4s-nixos-system-venus-27.05pre1143916.23bf3288d87f`，
+> boot.img md5 `be265b98ef826297d98f42485e105759`。实测：蓝牙 public-addr Powered yes；GNSS standalone；
+> SLPI sensors 枚举 accel/gyro/mag/ALS/pressure 且 accel stream 5 帧；Goodix/TEE、aw8695 触感、IR、NFC、
+> 相机 media0/video0..16、battmgr/UCSI 均就绪；音频/WiFi/三 remoteproc 回归通过。
+> 已知遗留：ALS stream 触发 SLPI `SNS_SEE_I_*` 崩溃（疑 vendor sensor config v4 vs persist registry v6）；
+> iio-sensor-proxy claim light SEGV；压力 live stream 未在稳定窗口验证。
+> **并发干扰**：验证中途另一条全局 colmena apply 把 `/run/current-system` 切到 `897fvvd…`（booted 仍 91s6），
+> `/etc/systemd/system` 单元链接被替换；并发 apply 结束后需重部署本分支闭包复验。
+> 细节见 `docs/milestones.md` 的 M7–M13。
 >
 > **近期里程碑**：M7（11-22）boot.img 进闭包、激活自动写槽；M8（12-01）策略路由；
 > M9（12-10）6 GiB 加密 swap `sda29` + 一次 fastboot 恢复；M10（12-24）Venus 硬编；
-> M11（12-24）旧 7.3.11 宿主音频 + UCM2（对照）；M12（12-24）上游 7.3.8 音频复刻。
-> 用户决定：旧 USB peripheral/串口路径不再维护（串口只作 WiFi 未通前的渠道），USB 跟上游 OTG 走。
+> M11（12-24）旧 7.3.11 宿主音频 + UCM2（对照）；M12（12-24）上游 7.3.8 音频复刻；
+> M13（12-25）批量蓝牙/GNSS/sensors/FP/触感/IR/NFC/相机/电源。
+> 用户决定：旧 USB peripheral/串口路径不再维护（串口只作 WiFi 未通前的渠道），USB 跟上游 OTG 走；
+> 不再逐个硬件单元推进，直接采用上游已验证配置。
 > 当前设备跑 fleet 系统，**SSH 端口 2222**：`ssh -p 2222 root@192.168.0.68`。
 > 回滚目标 `/nix/persistent/boot-milestone.img`：md5 `b88768186beb06eb924695ff7e9123d1`，
 > 对应闭包 `y7qa61hf7vnizzrr1aick1lkp63mk8y0-nixos-system-venus-26.11.20260914.efe6f07`。

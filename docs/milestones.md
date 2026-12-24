@@ -620,3 +620,63 @@ UCM2 配置随闭包落到 `/etc/alsa/ucm2`，`ALSA_CONFIG_UCM2` 走会话环境
 顶麦 ch1 无回环；上游 OTG USB 下 UDC 状态 addressed（按用户决定不再维护旧 peripheral 串口路径，串口仅作 WiFi 未通前的渠道）；
 `/sys/module/firmware_class/parameters/path` 仍是 `/run/current-system/firmware`，ADSP 固件靠 `/lib/firmware` 兜底搜索路径。
 日志位置：`~/.cache/ai-agent/final-verify.txt`、`audio-up-loop.txt`、`audio-test/rec1f.wav`、`deploy-branch3.log`。
+
+## M13（2026-12-25）：一次接入上游 omnipha 已验证的其余硬件配置
+
+**能力**：按用户要求不再逐个硬件单元，直接采用 omnipha 7.3.8 已验证配置批量接入：
+蓝牙、GNSS、SLPI sensors（含 hexagonrpcd + libssc/iio-sensor-proxy）、Goodix 指纹/TEE、
+触感、红外、NFC、相机节点、电源/充电、USB-C/UCSI、modem/SLPI。
+
+**关键改动**
+
+- `nixos/kernel-config`：对齐 omnipha defconfig 中缺失项 —— `BT_RFCOMM/BNEP/HIDP`、`UHID`、`INPUT_UINPUT`、
+  `INPUT_GOODIX_FP_SPI`、`INPUT_QCOM_HV_HAPTICS`、`RC_DEVICES`/`IR_SPI`、
+  `MEDIA_CONTROLLER`/`V4L_PLATFORM_DRIVERS`/`VIDEO_QCOM_CAMSS`/`SM_CAMCC_8350`、
+  `VIDEO_IMX*/GC02M1/OV08A10/OV13B10/AK7375/LC898229`、`TEE_QSEECOM`/`QCOM_TZMEM_MODE_GENERIC`、
+  `UCSI_PMIC_GLINK`/`TYPEC_DP_ALTMODE`、`QCOM_BAM_DMUX`、`QCOM_OPLUS_SENSOR_DEVINFO`/`IST8801`。
+- `nixos/venus-hardware.nix`：
+  - 默认打开 `venus.bluetooth`，新增 `venus-bt-init`：由 SoC serial 生成 `02:01:xx:xx:xx:xx` public-addr，
+    `btmgmt --index` 配置并上电（对齐 `venus-bt-init`）；
+  - `venus-firmware-stage` 同时从只读 `bluetooth_b` 拷贝 `hpbtfw*`/`hpnv*` 到 `/lib/firmware/qca`，
+    并在 `venus-remoteproc` 里加载 `fsa4480`/`rmtfs`/`qrtr`/`ipa`/`gnss`/`pmic_glink`/`battmgr`/`ucsi`/`altmode`；
+  - 新增 `venus-sensor-stage`（从 persist 扁平化 registry + `sns_reg_version` 到 `/nix/persistent/venus/sensors/sensors`，
+    并生成 `socinfo/{soc_id,revision,hw_platform,platform_subtype*,platform_version}`）；
+  - `hexagonrpcd`（`-f /dev/fastrpc-sdsp -d sdsp -s -R /nix/persistent/venus/sensors/`）、
+    `hardware.sensor.iio.enable`、`services.udev.extraRules` `fastrpc-sdsp* -> ssc-accel`、
+    `iio-sensor-proxy` drop-in 加 `AF_QIPCRTR` 与 `After=hexagonrpcd`；
+  - `environment.systemPackages` 加 `bluez`/`v4l-utils`/`libqmi`/`venus-ssc-probe`。
+- `tools/venus-ssc-probe.c`：取自 PR #117 head `23a8f1ca6`（修复 bind EINVAL、msg_id fixed32、
+  指示 TLV 0x02、vendor/type attr id 交换），Nix 里编译安装为 `venus-ssc-probe`。
+
+**验证（2026-12-25，闭包 `91s6cmrspzv58d8lk2znhymk4kis3w4s-nixos-system-venus-27.05pre1143916.23bf3288d87f`，
+`boot.img` md5 `be265b98ef826297d98f42485e105759`，7.3.8）**
+
+| 硬件 | 证据 |
+|---|---|
+| 蓝牙 | `bluetoothctl show`: Controller `02:01:8D:FE:A3:C6 (public)`，Powered yes，PowerState on；`hci0` Primary，wide-band-speech 开启 |
+| GNSS | `/dev/qrtr-tun` 存在；`qmicli -d qrtr://0 --loc-get-operation-mode` 返回 `standalone` |
+| 传感器 | `venus-ssc-probe --list` 枚举 accel/gyro/mag/ambient_light/pressure SUID（lsm6dso、ak0991x、TMD3719ALSPRX、bosch_bmp285）；`--stream accel --rate 10 --count 5` 实测 5 帧（z≈-9.9 m/s²）；SLPI 无崩溃（ALS 请求除外，见遗留） |
+| 指纹/TEE | `/dev/goodix_fp`、`/dev/tee0`、`/dev/teepriv0`；`uinput-goodix`；dmesg `goodix_fp fingerprint: probed` |
+| 触感/输入 | input `aw8695-haptics`、`stmfts_spi`、`Xiaomi Mi 11 Headset Jack`、`gpio-keys`、`pmic_pwrkey/resin` |
+| 红外 | `/dev/lirc0`、`rc0`；`ir-ctl --features` 可发 raw IR，`ir-ctl -S nec:0x10ef00ff` rc=0 |
+| NFC | `/sys/class/nfc/nfc0`，driver `nxp-nci-i2c` |
+| 相机 | `/dev/media0`、`/dev/video0..16`（msm_vfe*_video*）、29 个 v4l-subdev；i2c `7-0036 ov13b10` 绑定，`qcom_camss`/`camcc_sm8350` 加载；原始抓帧未跑 |
+| 电源/充电 | `qcom-battmgr-bat` cap=100 status=Charging；`qcom-battmgr-usb online=1`、`ucsi-source-psy-pmic_glink` online=1 |
+| 音频回归 | `card 0 [X11]`；UCM HiFi + Speaker/Mic1 rc=0；`aplay -D hw:0,0` rc=0 |
+| WiFi/remoteproc | `wlan0` `192.168.0.68/24` ch60 5300MHz；adsp/modem/slpi all running |
+
+**已知遗留**（未解决）
+
+- 直接 `--stream ambient_light` / 光照 claim 触发 SLPI 崩溃 `SNS_SEE_I_0/1:0x1000000e`（PC 0xb20f），
+  hexagonrpcd 日志报缺 `/sys/class/backlight/panel0-backlight/brightness`、
+  `/sys/class/mi_display/disp-DSI-0/dynamic_fps`（我方 vendor.img 的 sensor config 为 version=4，
+  而设备 persist registry 为 version=6，怀疑传感器 blob 版本不匹配；需要匹配版本的 vendor sensor 配置再复测）。
+- `iio-sensor-proxy` 在 claim light 时 SEGV（libssc `sensor_open_ready` 日志路径）；PR #117 的
+  iio-sensor-proxy early-claim 补丁尚未接入，且 ALS 崩溃是前置问题。
+- 压力传感器 SUID 已枚举，但未在稳定窗口内完成 live stream 验证（ALS 崩溃后 hexagonrpcd 连接被重置）。
+- **并发干扰**：验证中途另有一条全局 `colmena apply` 把 `/run/current-system` 从 `91s6…` 切到
+  `897fvvdwwsjlj7k5yp1cgar3g2ba55z5-…`，并替换了 `/etc/systemd/system` 里的单元链接；
+  当时 `/run/booted-system` 仍是 `91s6…`（7.3.8）。后续需在并发 apply 结束后重新部署本分支闭包再复验。
+
+日志位置：`~/.cache/ai-agent/batch-verify1.txt`、`batch-verify2.txt`、`sensor-verify2.txt`、
+`sensor-test2.txt`、`cam-topo2.txt`、`sensor-diag.txt`。

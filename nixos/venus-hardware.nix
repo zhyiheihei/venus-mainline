@@ -34,6 +34,19 @@ let
     mkdir -p $out/lib/firmware/qcom/vpu
     cp ${./firmware}/qcom/vpu/vpu20_4v.mbn $out/lib/firmware/qcom/vpu/
   '';
+  venusSscProbe = pkgs.stdenv.mkDerivation {
+    pname = "venus-ssc-probe";
+    version = "1";
+    src = ../tools/venus-ssc-probe.c;
+    dontUnpack = true;
+    dontConfigure = true;
+    buildPhase = ''
+      $CC -O2 -Wall -Wextra $src -o venus-ssc-probe
+    '';
+    installPhase = ''
+      install -Dm755 venus-ssc-probe $out/bin/venus-ssc-probe
+    '';
+  };
   venusDebug = config.venus.debug.enable;
   venusGadget = ''
     venus_usb_log() {
@@ -109,8 +122,8 @@ in
 
   options.venus.bluetooth = lib.mkOption {
     type = lib.types.bool;
-    default = false;
-    description = "是否启用 WCN6851 蓝牙（服务器用途默认关闭，开着会有 rfkill/帧重组报错）。";
+    default = true;
+    description = "是否启用 WCN6851 蓝牙（对齐上游 omnipha 已验证配置）。";
   };
 
 
@@ -278,6 +291,92 @@ in
   hardware.bluetooth = {
     enable = config.venus.bluetooth;
     powerOnBoot = false;
+  };
+  hardware.sensor.iio.enable = true;
+  services.udev.extraRules = ''
+    ACTION!="remove", SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp*", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel"
+  '';
+  systemd.services.iio-sensor-proxy = {
+    after = [ "hexagonrpcd.service" "venus-remoteproc.service" ];
+    wants = [ "hexagonrpcd.service" ];
+    serviceConfig = {
+      Type = "dbus";
+      RestrictAddressFamilies = lib.mkForce [ "AF_UNIX" "AF_LOCAL" "AF_NETLINK" "AF_QIPCRTR" ];
+    };
+  };
+  environment.systemPackages = [ pkgs.alsa-utils pkgs.bluez pkgs.v4l-utils pkgs.libqmi venusSscProbe ];
+  systemd.services.venus-bt-init = lib.mkIf config.venus.bluetooth {
+    description = "venus: WCN6855 Bluetooth public-addr and power on";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "bluetooth.service" "venus-firmware-stage.service" ];
+    wants = [ "bluetooth.service" ];
+    path = with pkgs; [ bluez util-linux coreutils gawk gnugrep ];
+    serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+    script = ''
+      modprobe hci_uart 2>/dev/null || true
+      command -v btmgmt >/dev/null || exit 0
+      run_btmgmt() { true | timeout 10 btmgmt "$@" 2>/dev/null; }
+      idx=""
+      i=0
+      while [ "$i" -lt 40 ]; do
+        for cand in /sys/class/bluetooth/hci*; do
+          if [ -d "$cand" ]; then
+            idx=$(basename "$cand" | cut -c4-)
+            break 2
+          fi
+        done
+        sleep 0.5
+        i=$((i + 1))
+      done
+      [ -n "$idx" ] || exit 0
+      bdaddr=""
+      if [ -r /sys/devices/soc0/serial_number ]; then
+        soc_ser=$(tr -dc '0-9' < /sys/devices/soc0/serial_number 2>/dev/null || true)
+        if [ -n "$soc_ser" ]; then
+          bdaddr=$(awk -v n="$soc_ser" 'BEGIN { printf "02:01:%02x:%02x:%02x:%02x", int(n/16777216)%256, int(n/65536)%256, int(n/256)%256, n%256 }')
+        fi
+      fi
+      if [ -z "$bdaddr" ] && [ -r /etc/machine-id ]; then
+        mid=$(tr -dc '0-9a-fA-F' < /etc/machine-id 2>/dev/null | cut -c1-8 || true)
+        if [ -n "$mid" ]; then
+          bdaddr=$(printf '%s' "$mid" | sed -E 's/(..)(..)(..)(..)/02:01:\1:\2:\3:\4/' | tr 'A-F' 'a-f')
+        fi
+      fi
+      [ -n "$bdaddr" ] || exit 0
+      i=0
+      configured=0
+      needs_public_addr=0
+      while [ "$i" -lt 20 ]; do
+        if run_btmgmt --index "$idx" info | grep -q "^hci$idx:"; then
+          configured=1
+          break
+        fi
+        if run_btmgmt config | awk -v h="hci$idx:" '$0 ~ "^"h { in_dev=1; next } /^hci[0-9]+:/ { in_dev=0 } in_dev && /missing options:.*public-address/ { found=1 } END { exit(found ? 0 : 1) }'; then
+          needs_public_addr=1
+          break
+        fi
+        sleep 0.5
+        i=$((i + 1))
+      done
+      if [ "$needs_public_addr" -eq 1 ]; then
+        run_btmgmt --index "$idx" public-addr "$bdaddr" >/dev/null || true
+        i=0
+        while [ "$i" -lt 20 ]; do
+          if run_btmgmt --index "$idx" info | grep -q "^hci$idx:"; then
+            configured=1
+            break
+          fi
+          sleep 0.5
+          i=$((i + 1))
+        done
+      fi
+      if [ "$configured" -eq 1 ]; then
+        rfkill unblock bluetooth 2>/dev/null || true
+        if ! run_btmgmt --index "$idx" info | grep -q "current settings:.*powered"; then
+          run_btmgmt --index "$idx" power on >/dev/null || true
+        fi
+      fi
+    '';
   };
   # 原本这里写 NetworkManager 的 powersave 配置，但本机 networking.networkmanager.enable = false，
   # NM 根本不存在，配置文件写了也没人读（省电实际由 wpa_supplicant 侧控制）。
@@ -503,21 +602,35 @@ in
       RemainAfterExit = true;
     };
     script = ''
-      mkdir -p /lib/firmware/qcom/sm8350
+      mkdir -p /lib/firmware/qcom/sm8350 /lib/firmware/qca
       i=0
       while [ ! -b /dev/disk/by-partlabel/modem_b ] && [ "$i" -lt 40 ]; do
         sleep 0.25
         i=$((i + 1))
       done
-      [ -b /dev/disk/by-partlabel/modem_b ] || exit 0
-      mkdir -p /run/venus-modem
-      mount -o ro /dev/disk/by-partlabel/modem_b /run/venus-modem || exit 0
-      for pat in "adsp.*" "adsr.jsn" "adspua.jsn" "slpi.*" "slpir.jsn" "slpius.jsn"; do
-        for f in /run/venus-modem/image/$pat; do
-          [ -e "$f" ] && cp -f "$f" /lib/firmware/qcom/sm8350/
-        done
+      if [ -b /dev/disk/by-partlabel/modem_b ]; then
+        mkdir -p /run/venus-modem
+        if mount -o ro /dev/disk/by-partlabel/modem_b /run/venus-modem; then
+          for pat in "adsp.*" "adsr.jsn" "adspua.jsn" "slpi.*" "slpir.jsn" "slpius.jsn" "ipa_fws.*" "modem.*" "modemr.jsn" "modemuw.jsn"; do
+            for f in /run/venus-modem/image/$pat; do
+              [ -e "$f" ] && cp -f "$f" /lib/firmware/qcom/sm8350/
+            done
+          done
+          umount /run/venus-modem || true
+        fi
+      fi
+      i=0
+      while [ ! -b /dev/disk/by-partlabel/bluetooth_b ] && [ "$i" -lt 40 ]; do
+        sleep 0.25
+        i=$((i + 1))
       done
-      umount /run/venus-modem || true
+      if [ -b /dev/disk/by-partlabel/bluetooth_b ]; then
+        mkdir -p /run/venus-bluetooth
+        if mount -o ro /dev/disk/by-partlabel/bluetooth_b /run/venus-bluetooth; then
+          cp -f /run/venus-bluetooth/image/hpbtfw* /run/venus-bluetooth/image/hpnv* /lib/firmware/qca/ 2>/dev/null || true
+          umount /run/venus-bluetooth || true
+        fi
+      fi
     '';
   };
 
@@ -560,7 +673,9 @@ in
       RemainAfterExit = true;
     };
     script = ''
-      modprobe qcom_q6v5_pas 2>/dev/null || true
+      for m in fsa4480 qcom_rmtfs_mem qrtr_smd qrtr_tun ipa gnss qcom_pd_mapper qcom_glink_smem qcom_q6v5_pas qcom_q6v5_mss qcom_pmic_glink qcom_battmgr ucsi_glink pmic_glink_altmode; do
+        modprobe "$m" 2>/dev/null || true
+      done
       i=0
       adsp=""
       slpi=""
@@ -584,6 +699,64 @@ in
     '';
   };
 
+
+  systemd.services.venus-sensor-stage = {
+    description = "venus: stage SLPI sensor registry/config";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "local-fs.target" ];
+    before = [ "hexagonrpcd.service" ];
+    path = with pkgs; [ util-linux coreutils ];
+    serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+    script = ''
+      mkdir -p /nix/persistent/venus/sensors/sensors/config /nix/persistent/venus/sensors/sensors/registry /nix/persistent/venus/sensors/socinfo
+      mkdir -p /run/venus-persist
+      if mount -o ro /dev/disk/by-partlabel/persist /run/venus-persist 2>/dev/null; then
+        if [ -d /run/venus-persist/sensors/registry/registry ]; then
+          rm -rf /nix/persistent/venus/sensors/sensors/registry/*
+          cp -a /run/venus-persist/sensors/registry/registry/. /nix/persistent/venus/sensors/sensors/registry/ || true
+          if [ -f /run/venus-persist/sensors/registry/sns_reg_version ]; then
+            cp -f /run/venus-persist/sensors/registry/sns_reg_version /nix/persistent/venus/sensors/sensors/sns_reg_version
+          fi
+        fi
+        if [ ! -s /nix/persistent/venus/sensors/sensors/sns_reg.conf ] && [ -s /run/venus-persist/sensors/registry/sns_reg_config ]; then
+          cp /run/venus-persist/sensors/registry/sns_reg_config /nix/persistent/venus/sensors/sensors/sns_reg.conf
+        fi
+        umount /run/venus-persist || true
+      fi
+      for f in soc_id revision; do
+        if [ -r /sys/devices/soc0/$f ]; then
+          cat /sys/devices/soc0/$f > /nix/persistent/venus/sensors/socinfo/$f
+        fi
+      done
+      [ -s /nix/persistent/venus/sensors/socinfo/soc_id ] || printf '415\n' > /nix/persistent/venus/sensors/socinfo/soc_id
+      [ -s /nix/persistent/venus/sensors/socinfo/revision ] || printf '2.1\n' > /nix/persistent/venus/sensors/socinfo/revision
+      [ -s /nix/persistent/venus/sensors/socinfo/hw_platform ] || printf 'MTP\n' > /nix/persistent/venus/sensors/socinfo/hw_platform
+      [ -s /nix/persistent/venus/sensors/socinfo/platform_subtype ] || printf 'Unknown\n' > /nix/persistent/venus/sensors/socinfo/platform_subtype
+      [ -s /nix/persistent/venus/sensors/socinfo/platform_subtype_id ] || printf '0\n' > /nix/persistent/venus/sensors/socinfo/platform_subtype_id
+      [ -s /nix/persistent/venus/sensors/socinfo/platform_version ] || printf '65536\n' > /nix/persistent/venus/sensors/socinfo/platform_version
+      chmod -R go+rX /nix/persistent/venus/sensors 2>/dev/null || true
+    '';
+  };
+
+  systemd.services.hexagonrpcd = {
+    description = "venus: SLPI sensor FastRPC daemon";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "venus-remoteproc.service" "venus-sensor-stage.service" ];
+    requires = [ "venus-sensor-stage.service" ];
+    wants = [ "venus-remoteproc.service" ];
+    serviceConfig = {
+      ExecStart = "${pkgs.hexagonrpc}/bin/hexagonrpcd -f /dev/fastrpc-sdsp -d sdsp -s -R /nix/persistent/venus/sensors/";
+      Restart = "always";
+      RestartSec = 5;
+      PrivateDevices = false;
+      ProtectSystem = false;
+      ProtectHome = false;
+      MemoryDenyWriteExecute = false;
+      ProcSubset = "all";
+      ProtectProc = "default";
+      RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" "AF_NETLINK" "AF_QIPCRTR" ];
+    };
+  };
 
   networking.networkmanager.ensureProfiles.profiles = lib.mkIf config.networking.networkmanager.enable {
     venus-usb = {
@@ -997,7 +1170,6 @@ in
     enable = true;
     extraPackages = [ pkgs.mesa ];
   };
-  environment.systemPackages = [ pkgs.alsa-utils ];
   environment.sessionVariables.ALSA_CONFIG_UCM2 = "/etc/alsa/ucm2";
   environment.etc."alsa/ucm2".source = pkgs.runCommand "venus-alsa-ucm2" { } ''
     mkdir -p $out/Qualcomm/sm8250 $out/conf.d/sm8250

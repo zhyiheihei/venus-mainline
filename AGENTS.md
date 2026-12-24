@@ -16,10 +16,13 @@ IR（lirc0/rc0）、NFC（nfc0）、相机（`media0` + `video2..18` + ov13b10�
 Venus VPU：`&iris` 已启用（`qcom/vpu/vpu20_4v.mbn`），`/dev/video0` = Iris Decoder、`/dev/video1` = Iris Encoder，
 V4L2 H.264 解码 1280×720 5 帧亮度 MSE=0 已验证。`/dev/video0,1` 现为 iris（相机在 video2..18）。
 
+当前 reDroid 已按社区基线（M18，闭包 `bvhizqbrm49qr16i4n1l0b51cf8hnhgg-…`，userspace 切换）
+精简：官方 `redroid/redroid:14.0.0-latest`，host GPU（freedreno GLES + Vulkan ICD），软件编解码；
+移除实验性 `use_redroid_omx`/`use_redroid_vaapi`、VAAPI 驱动与 `/dev/video0/1`、`/dev/dma_heap` 挂载。
+保留 `fake_battery=1`、显式 `ro.hardware.vulkan=freedreno`、`entrypoint=/system/bin/init` + `second_stage` 和 `/run`/`/dev/socket` tmpfs（podman 下必需）。
+硬件编解码仍仅在宿主 V4L2（iris `/dev/video0`）；reDroid 硬件解码组件未实现（`libOmxCore.so` 闭源只含
+`OMX.redroid.h264.encoder`，需自建 OMX/Codec2，参考 `fogelmanjg/redroid-hwenc`）。
 已知遗留：
-- reDroid 硬件解码：官方镜像 `libOmxCore.so` 闭源只提供 `OMX.redroid.h264.encoder`，无解码组件；
-  仅加 `media_codecs.xml` 条目不会生效，需要自建 OMX/Codec2 硬解组件（参考 `fogelmanjg/redroid-hwenc`）。
-  当前 `venus-vaapi-driver` 仍仅 32 位 armv7a，64 位 Codec2 路径还需 64 位驱动。
 - V4L2 流结束时 `qcom-iris ... error in etb done` 日志（解码输出仍正确）。
 - ALS stream 触发 SLPI `SNS_SEE_I_*` 崩溃（vendor sensor config v4 vs persist registry v6）；
   iio-sensor-proxy claim light SEGV；压力 live stream 未稳定复验。
@@ -91,6 +94,12 @@ M7 起部署不再需要 fastboot：闭包自带 `venus-boot.img`，激活时 `v
 16. **reDroid 官方镜像的硬件编解码**：32 位 `media.codec` 加载的 `libOmxCore.so` 只导出
     `OMX.redroid.h264.encoder`（无任何 decoder 组件，而且该库闭源）；`/vendor/etc/media_codecs.xml`
     只声明该 encoder。想给 reDroid 加硬件解码不能只改 XML，必须实现 OMX 或 Codec2 硬解组件。
+17. **venus 上 reDroid 的 podman 启动保留项**：官方镜像默认 `/init qemu=1 androidboot.hardware=redroid`
+    在 podman 下第一阶会因 `/run/.containerenv` 移动失败（exit 129）；必须保留
+    `entrypoint=/system/bin/init` + cmd 首项 `second_stage`，并给 `/run` 与 `/dev/socket` 挂 tmpfs
+    （缺 `/dev/socket` 时 property_service bind 失败）。容器内看不到 `/sys/kernel/debug/dri`，
+    `gpu_config.sh` 探测不到 msm_drm/freedreno，需显式 `ro.hardware.vulkan=freedreno`。
+    `fake_battery=1` 也是 venus 必需（宿主机 qcom-battmgr 温度被 healthd 误判）。
 17. **fleet 的 `nixpkgs.overlays` 在板级模块里不生效**：nixos-config 的 `nixosConfigurations` 用
     `_module.args.pkgs = lib.mkForce pkgs` 直接固定 pkgs，不走 nixpkgs overlay 求值。给 venus
     加 UCM2 这类需要补包内容的配置，用 `environment.etc."alsa/ucm2"` 构造合并树 +

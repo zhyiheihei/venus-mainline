@@ -1,28 +1,14 @@
-{ config, inputs, options, lib, ... }:
+{ config, options, lib, ... }:
 
-let
-  venusVaapiDriver = inputs.venus-mainline.packages.x86_64-linux.venus-vaapi-driver;
-in
 {
   config = lib.mkIf (options ? lantian.redroidQualcomm && config.lantian.redroidQualcomm.enable) {
     virtualisation.oci-containers.containers.redroid = {
       image = lib.mkForce "docker.io/redroid/redroid:14.0.0-latest";
-      environment = {
-        LIBVA_DRIVER_NAME = "venus";
-        LIBVA_DRIVERS_PATH = "/vendor/lib/dri";
-      };
       entrypoint = "/system/bin/init";
       tmpFs = {
         "/run" = [ "mode=0755" ];
         "/dev/socket" = [ "mode=0755" ];
       };
-      volumes = [
-        "/dev/video0:/dev/video0"
-        "/dev/video1:/dev/video1"
-        "/dev/dma_heap:/dev/dma_heap"
-        "${venusVaapiDriver}/lib/dri/venus_drv_video.so:/vendor/lib/dri/venus_drv_video.so:ro"
-        "${venusVaapiDriver}/lib/dri/venus_drv_video.so:/vendor/lib/dri/msm_drv_video.so:ro"
-      ];
       cmd = lib.mkForce [
         "second_stage"
         "androidboot.hardware=redroid"
@@ -37,8 +23,6 @@ in
         "ro.adb.secure=0"
         "androidboot.redroid_fake_wifi=1"
         "ro.build.characteristics=default"
-        "androidboot.use_redroid_omx=1"
-        "androidboot.use_redroid_vaapi=1"
         "androidboot.fake_battery=1"
         "ro.hardware.vulkan=freedreno"
       ];

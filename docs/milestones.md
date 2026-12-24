@@ -754,3 +754,28 @@ hangcheck。设备旧 `nvt1904` 镜像与本机构建缓存已清理。
   的 Codec2 方案），属于单独的组件开发工作。当前 `venus-vaapi-driver` 仍仅编 32 位 armv7a（供 32 位
   OMX 服务使用），64 位 Codec2 路径还需要 64 位驱动构建。
 - 日志位置：`~/.cache/ai-agent/iris-verify1.txt`、`iris-dec5.txt`、`iris-test/`、`deploy-iris.log`。
+
+## M18（2026-12-25）：reDroid 精简到社区已验证基线
+
+按网上/我们 dragon-q8b 已验证范围（官方镜像 + host GPU + 软件编解码）精简 `nixos/venus-redroid.nix`：
+移除 `use_redroid_omx=1`、`use_redroid_vaapi=1`、`LIBVA_*` 环境、`venus_drv_video.so` 双挂载、
+`/dev/video0`/`/dev/video1`/`/dev/dma_heap` 挂载；容器只保留 `/data` 与 `/dev/dri`。
+保留 `fake_battery=1`（venus 电池驱动必需）、`ro.hardware.vulkan=freedreno`
+（容器内看不到 `/sys/kernel/debug/dri/128/name`，redroid `gpu_config.sh` 自动探测失败，必须显式给）。
+保留 `entrypoint=/system/bin/init` + cmd 首项 `second_stage` 和 `/run`、`/dev/socket` tmpfs：
+官方镜像默认 `/init qemu=1 androidboot.hardware=redroid` 在 podman 下第一阶会因
+`/run/.containerenv` 移动失败（`Move mount ... No such file or directory`），第二阶缺 `/dev/socket`
+又会使 property_service bind 失败（exit 129）。
+
+**验证（2026-12-25，闭包 `bvhizqbrm49qr16i4n1l0b51cf8hnhgg-nixos-system-venus-27.05pre1143916.23bf3288d87f`，
+`--no-reboot` 切换；boot.img/kernel 与 `7fjpkw14…` 相同 `ec6405a8ee630030172775d567d88820`，仍 7.3.8）**
+
+| 项 | 证据 |
+|---|---|
+| 容器 | `podman-redroid` active/running，NRestarts=0；`podman inspect redroid`：Entrypoint `/system/bin/init`，Cmd 含 `second_stage`/标准参数/`fake_battery=1`/`ro.hardware.vulkan=freedreno`，无 OMX/VAAPI 参数；Mounts 仅 `/data` 与 `/dev/dri` |
+| 启动 | `sys.boot_completed=1`；`ro.hardware.egl=mesa`、`ro.hardware.gralloc=gbm`、`ro.hardware.vulkan=freedreno`、`ro.boot.use_redroid_omx=`/`vaapi=` 空 |
+| GPU | `dumpsys SurfaceFlinger` → `GLES: freedreno, FD660, OpenGL ES 3.2 Mesa 24.0.8` |
+| 应用 | 崩铁 `am start ... ComboSDKActivity` 启动，`mCurrentFocus=com.miHoYo.hkrpg/com.mihoyo.combosdk.ComboSDKActivity`，切换后无 GPU fault/hangcheck |
+| 硬件编解码 | 按社区基线走软件编解码；宿主 `/dev/video0/1` 为 iris 但不再透传给 reDroid |
+
+日志：`~/.cache/ai-agent/deploy-simplified3.log`、`simplify-final-verify.txt`、`gpu-config-debug.txt`。

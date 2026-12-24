@@ -364,3 +364,13 @@ L3 成立（闭包 `3mfcjjfp…`，`Loaded GMU firmware v3.1.8`、`wlan0 UP 192.
 | 验证 | 重启后 `Iris Decoder` `/dev/video0`、`Iris Encoder` `/dev/video1`；`v4l2-ctl -d /dev/video0 --stream-mmap=4 --stream-out-mmap=4 --stream-from=testsrc.h264 --stream-to=out.nv12 --stream-count=5` rc=0，5 帧 6,912,000 B，亮度 MSE=0；相机节点变 `video2..18` |
 | 结论 | 宿主 V4L2 硬件解码可用；reDroid 官方镜像 `libOmxCore.so` 只含 `OMX.redroid.h264.encoder`，无解码组件且闭源，无法只加 `media_codecs.xml` 解码条目；需单独实现 OMX/Codec2 硬解组件 |
 | 遗留 | 流结束时 `error in etb done` 日志；reDroid 硬件解码组件未实现（需 Codec2/OMX 开发，或参考 `fogelmanjg/redroid-hwenc`） |
+
+## M18（2026-12-25）：reDroid 精简到社区基线
+
+| 项 | 值 |
+|---|---|
+| 唯一变量 | `nixos/venus-redroid.nix` 删除 OMX/VAAPI 参数与 `/dev/video0,1`、`/dev/dma_heap`、vaapi 驱动挂载、`LIBVA_*`；保留 podman 必需的 `second_stage`+`/run`/`/dev/socket`、`fake_battery=1`、`ro.hardware.vulkan=freedreno` |
+| 闭包 / 镜像 | `bvhizqbrm49qr16i4n1l0b51cf8hnhgg-nixos-system-venus-27.05pre1143916.23bf3288d87f`（`--no-reboot` 切到 current-system；booted 仍 `7fjpkw14…`，同 boot.img `ec6405a8ee630030172775d567d88820`） |
+| 验证 | `podman-redroid` active/running；`sys.boot_completed=1`；Mounts 仅 `/data`、`/dev/dri`；`dumpsys SurfaceFlinger` GLES freedreno FD660；崩铁启动到 `ComboSDKActivity` 前台；无 GPU fault |
+| 结论 | venus reDroid 回到社区已验证的“官方镜像 + host GPU + 软件编解码”路径；V4L2 硬解仍留在宿主，不再透传/启用实验性 OMX/VAAPI |
+| 附带发现 | 官方镜像默认 `/init qemu=1 ...` 在 podman 下第一阶因 `/run/.containerenv` 移动失败、第二阶缺 `/dev/socket`，必须保留 `entrypoint=/system/bin/init` + `second_stage` + `/run`、`/dev/socket` tmpfs；容器内无 `/sys/kernel/debug/dri`，`gpu_config.sh` 探测不到 freedreno，需显式 `ro.hardware.vulkan=freedreno` |

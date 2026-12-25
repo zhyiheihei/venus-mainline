@@ -1,15 +1,15 @@
 # 交接文档（写给下一个接手的 agent）
 
-> **最新状态（2026-12-25，里程碑 M18）：reDroid 精简到社区基线**
+> **最新状态（2026-12-25，里程碑 M20）：reDroid Codec2 硬件 H.264 编码**
 > 内核源 `omnipha/linux-qualcomm-sm8350`（Linux 7.3.8，rev `57cdeee`，分支 `experiment/omnipha-upstream`）。
-> current-system 为 M18 闭包 `bvhizqbrm49qr16i4n1l0b51cf8hnhgg-nixos-system-venus-27.05pre1143916.23bf3288d87f`
-> （`--no-reboot` 切换；booted 仍 `7fjpkw14…`，boot.img `ec6405a8ee630030172775d567d88820`，7.3.8）。
-> reDroid 已去掉 OMX/VAAPI 实验参数与 `/dev/video0,1`/`/dev/dma_heap`/vaapi 挂载，只保留官方 14 镜像、
-> `/data` + `/dev/dri`、host GPU、软件编解码、`fake_battery=1`、`ro.hardware.vulkan=freedreno`；
-> `sys.boot_completed=1`，GLES `freedreno FD660`，崩铁前台运行且无 GPU fault。
-> 宿主 `Iris Decoder` `/dev/video0`、`Iris Encoder` `/dev/video1` 及 V4L2 H.264 解码仍可用（M17）。
-> 已知遗留：reDroid 硬件解码无现成组件（`libOmxCore.so` 闭源只含 encoder）；V4L2 流结束 `error in etb done`；
-> ALS sensor 仍触发 SLPI 崩溃；iio-sensor-proxy SEGV。细节见 `docs/milestones.md` 的 M7–M18。
+> current-system 为 M20 闭包 `s87zrf580q3p9nz6k44n17yc1nxc49bb-nixos-system-venus-27.05pre1143916.23bf3288d87f`
+> （`--no-reboot` 切换；booted `9ik29swx8kf7m8gna59ab0lvc78kzfv4-…`，同内核 7.3.8，boot.img `7b68412cf7b369df580aa8855192b87e`，
+> 已包含 M19 的 iris non-pixel 补丁）。
+> reDroid 官方 14 镜像 + host GPU + `nixos/venus-redroid-hw/`（v4l2_codec2）透传 `/dev/video0`、`/dev/video1`、`/dev/dma_heap`；
+> `sys.boot_completed=1`，`c2.v4l2.avc.encoder (hw) [vendor]` 可用，显式 `scrcpy --video-encoder=c2.v4l2.avc.encoder`
+> 720×1280 H.264 录制 rc=0、解码 0 error、颜色正确；默认 scrcpy 仍选软件编码器，需加该参数。
+> 已知遗留：v4l2_codec2 HEVC/VP9 decoder 未实测；V4L2 `error in etb done`；ALS sensor/ iio-sensor-proxy。
+> 细节见 `docs/milestones.md` 的 M7–M20。
 >
 > **近期里程碑**：M7（11-22）boot.img 进闭包；M8（12-01）策略路由；
 > M9（12-10）6 GiB 加密 swap `sda29`；M10（12-24）Venus 硬编；M11（12-24）旧 7.3.11 音频；

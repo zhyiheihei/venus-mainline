@@ -779,3 +779,55 @@ hangcheck。设备旧 `nvt1904` 镜像与本机构建缓存已清理。
 | 硬件编解码 | 按社区基线走软件编解码；宿主 `/dev/video0/1` 为 iris 但不再透传给 reDroid |
 
 日志：`~/.cache/ai-agent/deploy-simplified3.log`、`simplify-final-verify.txt`、`gpu-config-debug.txt`。
+
+## M19（2026-12-25）：SM8350 iris encoder 硬化修复 + 宿主 V4L2 硬编验证
+
+根因：上游 7.3.8 的 iris 缺 SM8350 secure non-pixel 上下文（VMID `0x0b`/SID `0x2104`）和 gen1 encoder 修补，
+直接 STREAMON 会让 persist 缓冲落错 IOMMU 上下文，TrustZone/CP watchdog 把整机硬复位（无 panic/pstore）。
+`nixos/linux-source.nix` 应用旧 main 已验证的三份补丁
+（`0003-arm-smmu-vmid-sharing.patch`、`0004-iris-sm8350-venc.patch`、`0005-sm8350-dtsi-iris-nonpixel.patch`），
+`patch -p1 --fuzz=0` 全通过；新闭包 `9ik29swx8kf7m8gna59ab0lvc78kzfv4-nixos-system-venus-27.05pre1143916.23bf3288d87f`，
+boot.img md5 `7b68412cf7b369df580aa8855192b87e`（41,431,040 B），双槽写入并重启。
+
+验证：`qcom-iris.ko` 含 `iris_non_pixel_init/alloc/free`；重启后 `journalctl` 出现 non-pixel context ready；
+`v4l2-ctl -d /dev/video1 --set-fmt-video-out=width=1280,height=720,pixelformat=NV12
+--set-selection-output target=crop,top=0,left=0,width=1280,height=720 --set-fmt-video=pixelformat=H264
+--stream-mmap --stream-out-mmap --stream-from=in5.nv12 --stream-to=out5.h264` rc=0，输出 5 帧/27,072 B，
+ffmpeg 解码出正确彩条，设备 uptime/boot_id 不变（无硬复位）。
+
+日志：`~/.cache/ai-agent/new-enc-closure-check.txt`、`enc-host-test3.txt`、`out5.h264`、`deploy-iris-enc.log`。
+
+## M20（2026-12-25）：reDroid 硬件 H.264 编码（Codec2 v4l2_codec2）
+
+按 Waydroid/dragon-waydroid 路线，在官方 redroid 14 镜像上叠加 `v4l2_codec2` Codec2 HAL 与兼容库
+（`nixos/venus-redroid-hw/`，来自 Steam Frame `wgapps-hwdec` + dragon-waydroid 补丁思路；
+含 `android.hardware.media.c2@1.0-service-v4l2-64`、`libv4l2_codec2_components/common`、
+`libc2plugin_store`、`libvenus_c2_compat`、`libvenus_encodehelper`、`libvenus_fmtconv`、
+init/vintf/seccomp/media_codecs_c2；并覆盖 `redroid.common.rc` 置 `debug.stagefright.ccodec=1` 与
+`ro.vendor.v4l2_codec2.*`）。
+
+修复的关键点：
+- `libvenus_fmtconv.so`：替换 `FormatConverter::convertBlock`（BSymbolic）让 RGBX（内存字节 R,G,B,A）
+  输入正确转 NV12；输出目标是 minigbm YV12 planar 时把 UV 写到 chroma 起始（min(U,V)）并按 2×stride 交错，
+  而非写进 U/V 单平面（否则解码得到绿色/彩色通道错位）。
+- `libvenus_encodehelper.so`：`getGraphicBlockInfo` 从 `C2GraphicView` 映射取 offsets/strides，绕过
+  `GraphicBuffer::lockYCbCr` 返回 `-EINVAL` 的问题。
+- `libvenus_c2_compat.so`：补 `isHostHwBinder`、`ProcessState::self(bool)`、`Parcel(bool)` 等 A14 符号差异。
+- 线程/库：`nixos/venus-redroid.nix` 增加 `/dev/video0`、`/dev/video1`、`/dev/dma_heap`、overlay 文件挂载。
+
+验证（闭包 `s87zrf580q3p9nz6k44n17yc1nxc49bb-nixos-system-venus-27.05pre1143916.23bf3288d87f`，
+`--no-reboot` 切换；booted `9ik29…` 内核/boot.img 不变，仍 7.3.8）：
+- `podman-redroid` active/running；`sys.boot_completed=1`；
+  `init.svc.android-hardware-media-c2-v4l2-hal-1-0=running`；`media.codec` 同时存在；
+- `scrcpy -s 192.168.0.68:5555 --list-encoders` 列出
+  `--video-codec=h264 --video-encoder=c2.v4l2.avc.encoder (hw) [vendor]`；
+- 显式硬件编码 `scrcpy ... --video-encoder=c2.v4l2.avc.encoder --record=...` rc=0，
+  720×1280 H.264 输出，ffmpeg 解码 0 error，颜色正确（对照 `screencap` 像素）；
+  `logcat` 有 `CCodec: Created component [c2.v4l2.avc.encoder]`，无 GPU fault/硬复位；
+- 默认 scrcpy 仍选 `c2.android.avc.encoder`（软件）除非显式指定 `--video-encoder=c2.v4l2.avc.encoder`。
+  曾尝试在 overlay 里删软件 encoder（`vendor/etc/media_codecs_google_video.xml` 与 APEX swcodec XML），
+  但 `/apex` 目标被 init 覆盖挂载导致 APEX XML 覆盖不生效；已回退这两份无效覆盖，保持 overlay 最小。
+
+遗留：宿主 V4L2 流结束仍有 `error in etb done`；v4l2_codec2 的 HEVC/VP9 decoder 只声明未实测；
+硬件编码只验证 H.264 encoder；软件 encoder 隐藏尚未完成，使用 scrcpy 需加 `--video-encoder=c2.v4l2.avc.encoder`。
+日志：`~/.cache/ai-agent/deploy-final-hwcodec.log`、`final-clean-state.txt`、`final-hw.mp4`、`main-encoders.txt`。

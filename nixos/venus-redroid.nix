@@ -1,5 +1,25 @@
-{ config, options, lib, ... }:
+{ config, pkgs, options, lib, ... }:
 
+let
+  overlay = ./venus-redroid-hw;
+  overlayStore = pkgs.runCommand "venus-redroid-hw" { } ''
+    cp -a ${overlay} $out
+  '';
+  walk = prefix: dir:
+    lib.concatMap
+      (name:
+        let
+          type = (builtins.readDir dir).${name};
+          rel = if prefix == "" then name else "${prefix}/${name}";
+        in
+        if type == "directory"
+        then walk rel (dir + "/${name}")
+        else [ rel ])
+      (builtins.attrNames (builtins.readDir dir));
+  overlayVolumes = map
+    (rel: "${overlayStore}/${rel}:/${rel}:ro")
+    (walk "" overlay);
+in
 {
   config = lib.mkIf (options ? lantian.redroidQualcomm && config.lantian.redroidQualcomm.enable) {
     virtualisation.oci-containers.containers.redroid = {
@@ -9,6 +29,11 @@
         "/run" = [ "mode=0755" ];
         "/dev/socket" = [ "mode=0755" ];
       };
+      volumes = [
+        "/dev/video0:/dev/video0"
+        "/dev/video1:/dev/video1"
+        "/dev/dma_heap:/dev/dma_heap"
+      ] ++ overlayVolumes;
       cmd = lib.mkForce [
         "second_stage"
         "androidboot.hardware=redroid"

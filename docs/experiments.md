@@ -374,3 +374,22 @@ L3 成立（闭包 `3mfcjjfp…`，`Loaded GMU firmware v3.1.8`、`wlan0 UP 192.
 | 验证 | `podman-redroid` active/running；`sys.boot_completed=1`；Mounts 仅 `/data`、`/dev/dri`；`dumpsys SurfaceFlinger` GLES freedreno FD660；崩铁启动到 `ComboSDKActivity` 前台；无 GPU fault |
 | 结论 | venus reDroid 回到社区已验证的“官方镜像 + host GPU + 软件编解码”路径；V4L2 硬解仍留在宿主，不再透传/启用实验性 OMX/VAAPI |
 | 附带发现 | 官方镜像默认 `/init qemu=1 ...` 在 podman 下第一阶因 `/run/.containerenv` 移动失败、第二阶缺 `/dev/socket`，必须保留 `entrypoint=/system/bin/init` + `second_stage` + `/run`、`/dev/socket` tmpfs；容器内无 `/sys/kernel/debug/dri`，`gpu_config.sh` 探测不到 freedreno，需显式 `ro.hardware.vulkan=freedreno` |
+
+## M19（2026-12-25）：iris encoder non-pixel 修复
+
+| 项 | 值 |
+|---|---|
+| 唯一变量 | `nixos/linux-source.nix` 套三份旧 main 补丁（0003/0004/0005），重编内核/DTB 并重启 |
+| 闭包 / 镜像 | `9ik29swx8kf7m8gna59ab0lvc78kzfv4-nixos-system-venus-27.05pre1143916.23bf3288d87f` / boot.img md5 `7b68412cf7b369df580aa8855192b87e`（41,431,040 B） |
+| 验证 | `qcom-iris.ko` 含 non-pixel；`/dev/video1` H.264 encode 5 帧 rc=0、27,072 B，ffmpeg 彩条正确；uptime/boot_id 不变 |
+| 结论 | SM8350 iris encoder 可用；之前硬复位是缺 secure non-pixel 上下文 |
+
+## M20（2026-12-25）：reDroid 硬件 H.264 编码
+
+| 项 | 值 |
+|---|---|
+| 唯一变量 | 增加 `nixos/venus-redroid-hw/` Codec2 v4l2 服务与兼容库，挂载 `/dev/video0,1`、`/dev/dma_heap` 及 overlay 文件 |
+| 闭包 / 镜像 | `s87zrf580q3p9nz6k44n17yc1nxc49bb-nixos-system-venus-27.05pre1143916.23bf3288d87f`（`--no-reboot`，booted `9ik29…` 不变，boot.img `7b68412c…`） |
+| 验证 | `c2.v4l2.avc.encoder (hw) [vendor]` 出现；显式 `--video-encoder=c2.v4l2.avc.encoder` scrcpy rc=0、720×1280 H.264、ffmpeg 0 error、色彩正确（对照 screencap）；logcat `Created component [c2.v4l2.avc.encoder]`；无 GPU fault、无硬复位 |
+| 结论 | reDroid 硬编可用；默认 scrcpy 仍选 `c2.android.avc.encoder`，需显式加 `--video-encoder=c2.v4l2.avc.encoder`；`/apex` 内 XML 覆盖被 init 覆盖挂载，隐藏软件 encoder 未解决 |
+| 遗留 | v4l2_codec2 HEVC/VP9 decoder 未实测；宿主 V4L2 `error in etb done` |

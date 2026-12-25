@@ -2,12 +2,13 @@
 
 小米 11（venus / SM8350）的 standalone NixOS，同时以 `nixosModules.venus` 供 nixos-config 的 fleet 主机使用。目标是系统跑通、WiFi 可用、串口可用、日志里不留异常。
 
-## 当前状态（2026-12-25，里程碑 M17：上游 7.3.8 + `&iris` 启用，V4L2 硬解验证）
+## 当前状态（2026-12-25，里程碑 M20：reDroid Codec2 硬件 H.264 编码）
 
 当前工作分支 `experiment/omnipha-upstream`：内核源 `omnipha/linux-qualcomm-sm8350`
 （Linux 7.3.8，rev `57cdeee3146d2d67f95f132c4e6d30f9e89a5bc7`），本仓库只保留 NixOS 适配。
-M17 闭包 `7fjpkw14qd7aw90qqskqmvvvww3aap98-nixos-system-venus-27.05pre1143916.23bf3288d87f`，
-boot.img md5 `ec6405a8ee630030172775d567d88820`；`/nix` 整盘 229G，另有 6 GiB 加密 swap `sda29`（M9）。
+当前 userspace 闭包 `s87zrf580q3p9nz6k44n17yc1nxc49bb-nixos-system-venus-27.05pre1143916.23bf3288d87f`
+（booted `9ik29swx8kf7m8gna59ab0lvc78kzfv4-…`，7.3.8）；boot.img md5 `7b68412cf7b369df580aa8855192b87e`
+（已套 0003/0004/0005 iris non-pixel 补丁）；`/nix` 整盘 229G，另有 6 GiB 加密 swap `sda29`（M9）。
 
 能力（实测）：WiFi、面板 + `stmfts_spi` 触摸、Adreno 660（Turnip Vulkan ICD 已暴露给 reDroid）、
 modem、ADSP/SLPI remoteproc、音频 + UCM2（`card 0 [X11]`）、蓝牙（public-addr 上电）、GNSS（qmicli standalone）、
@@ -16,13 +17,13 @@ IR（lirc0/rc0）、NFC（nfc0）、相机（`media0` + `video2..18` + ov13b10�
 Venus VPU：`&iris` 已启用（`qcom/vpu/vpu20_4v.mbn`），`/dev/video0` = Iris Decoder、`/dev/video1` = Iris Encoder，
 V4L2 H.264 解码 1280×720 5 帧亮度 MSE=0 已验证。`/dev/video0,1` 现为 iris（相机在 video2..18）。
 
-当前 reDroid 已按社区基线（M18，闭包 `bvhizqbrm49qr16i4n1l0b51cf8hnhgg-…`，userspace 切换）
-精简：官方 `redroid/redroid:14.0.0-latest`，host GPU（freedreno GLES + Vulkan ICD），软件编解码；
-移除实验性 `use_redroid_omx`/`use_redroid_vaapi`、VAAPI 驱动与 `/dev/video0/1`、`/dev/dma_heap` 挂载。
+reDroid（M20）：官方 `redroid/redroid:14.0.0-latest` + host GPU + 叠加 `nixos/venus-redroid-hw/`
+（v4l2_codec2 Codec2 HAL 与修复库），透传 `/dev/video0`、`/dev/video1`、`/dev/dma_heap`。
+scrcpy 需显式 `--video-encoder=c2.v4l2.avc.encoder`（默认仍选软件 `c2.android.avc.encoder`；
+`/apex` 内 XML 覆盖被 init 覆盖挂载，隐藏软件 encoder 未生效，已回退无效覆盖）。
 保留 `fake_battery=1`、显式 `ro.hardware.vulkan=freedreno`、`entrypoint=/system/bin/init` + `second_stage` 和 `/run`/`/dev/socket` tmpfs（podman 下必需）。
-硬件编解码仍仅在宿主 V4L2（iris `/dev/video0`）；reDroid 硬件解码组件未实现（`libOmxCore.so` 闭源只含
-`OMX.redroid.h264.encoder`，需自建 OMX/Codec2，参考 `fogelmanjg/redroid-hwenc`）。
 已知遗留：
+- v4l2_codec2 HEVC/VP9 decoder 未实测。
 - V4L2 流结束时 `qcom-iris ... error in etb done` 日志（解码输出仍正确）。
 - ALS stream 触发 SLPI `SNS_SEE_I_*` 崩溃（vendor sensor config v4 vs persist registry v6）；
   iio-sensor-proxy claim light SEGV；压力 live stream 未稳定复验。
@@ -359,6 +360,13 @@ early boot（`/nix/persistent` 零写入、无串口、无网，只能人工进 
   反过来会让 `Writing 'boot_*'` 挂死并把设备留在僵死的 `????????????` fastboot。
 
 ## 17. 内核 config 与 x86 主机的对齐原则
+
+## 16.1 iris encoder non-pixel（M19）
+
+上游 7.3.8 的 SM8350 iris 必须套旧 main 的 `0003-arm-smmu-vmid-sharing.patch`、
+`0004-iris-sm8350-venc.patch`、`0005-sm8350-dtsi-iris-nonpixel.patch`（`nixos/linux-source.nix`），
+否则 `/dev/video1` STREAMON 会因缺 secure non-pixel 上下文（VMID 0x0b/SID 0x2104）触发
+TrustZone/CP watchdog 整机硬复位（无 panic/pstore）。已验证补丁后 H.264 编码正常。
 
 - 参考物是 x86 主机实际生效的 config：从 nixos-config 求 `.#nixosConfigurations.<x86 host>.config.boot.kernelPackages.kernel.configfile`
   拿到，或用 `nix build --impure --expr 'with import <nixpkgs> {}; linux_latest.configfile'`。

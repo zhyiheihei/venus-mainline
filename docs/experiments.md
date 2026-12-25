@@ -432,3 +432,13 @@ profile（readlink -f 含换行）`99778d4a878c56101ecf37c85377e690`、/proc/cmd
 | 验证 | boot_a/boot_b 均读回 `7b68412c…`；current-system=53xgw；主容器 props `boot_completed=1`、fingerprint 官方 A14、`ccodec=4`、freedreno；默认 scrcpy 60s 2027 帧严格递增全解码，首帧 SSIM 0.997991；重连 20s 737 帧；screenrecord 15s 548 帧；logcat `Created component [c2.v4l2.avc.encoder]` |
 | 结论 | 主容器已落地；`serial-getty@ttyGS0` 激活瞬间 SIGHUP 使 colmena 返 4，但系统 running；重启后 booted=current=53xgw，主容器 20 秒 686 帧复验通过 |
 | 证据 | `~/.cache/ai-agent/venus-main-verify/`、`~/.cache/ai-agent/colmena-apply.log`、`~/.cache/ai-agent/cleanup-test.log` |
+
+## M24（2026-12-25）：5G 数据联通
+
+| 项 | 值 |
+|---|---|
+| 假设 / 变量 | modem online 失败因 tqftpserv 读不到 `/lib/firmware/qcom/sm8350/modem_pr`（未按 remoteproc firmware 目录布局放置） |
+| 闭包 | `184jgdap5mfvz338340x64krhjyhln9c-nixos-system-venus-27.05pre1143916.23bf3288d87f`（commit `1c5b5f1`） |
+| 验证 | online 成功；`nas-get-serving-system` registered/PS attached/5gnr/46001；ModemManager connected；`qmapmux0.0` IPv4+IPv6，ping 223.5.5.5 0% 丢包，curl HTTP 200；IPv6 table 6000 策略路由正确；systemd 无 failed |
+| 结论 | 5G 数据链路可用；Wi‑Fi 保持主默认路由，5G 为 metric 600 备份；文档警告不影响联网 |
+| 证据 | `~/.cache/ai-agent/5g-final-verify.log`、`5g-clean-restart2.log`、`modem-mcfg-fix3.log`、`colmena-apply2.log` |

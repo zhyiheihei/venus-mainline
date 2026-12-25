@@ -13,7 +13,7 @@
 `/nix` 整盘 229G，另有 6 GiB 加密 swap `sda29`（M9）。
 
 能力（实测）：WiFi、面板 + `stmfts_spi` 触摸、Adreno 660（Turnip Vulkan ICD 已暴露给 reDroid）、
-modem、ADSP/SLPI remoteproc、音频 + UCM2（`card 0 [X11]`）、蓝牙（public-addr 上电）、GNSS（qmicli standalone）、
+5G modem（CHN-UNICOM 5gnr registered + `qmapmux0.0` 数据，M24）、ADSP/SLPI remoteproc、音频 + UCM2（`card 0 [X11]`）、蓝牙（public-addr 上电）、GNSS（qmicli standalone）、
 SLPI sensors（accel stream 已验证；ALS 仍有 vendor/persist version 不匹配问题）、Goodix FP/TEE、aw8695 触感、
 IR（lirc0/rc0）、NFC（nfc0）、相机（`media0` + `video2..18` + ov13b10）、qcom-battmgr/UCSI。
 Venus VPU：`&iris` 已启用（`qcom/vpu/vpu20_4v.mbn`），`/dev/video0` = Iris Decoder、`/dev/video1` = Iris Encoder，

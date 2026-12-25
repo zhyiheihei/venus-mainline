@@ -850,3 +850,13 @@ init/vintf/seccomp/media_codecs_c2；并覆盖 `redroid.common.rc` 置 `debug.st
 - 与 RK3588 redroid 一致：RK 的 `debug.stagefright.ccodec` 也是 `4`。
 
 日志：`~/.cache/ai-agent/deploy-ccodec4.log`、`main-ccodec4-encoders.txt`、`main-default-cc4-enc.txt`。
+
+## M22（2026-12-25）：Android 14 硬编连续滑动录屏
+
+M21 的默认排序保留，但选中编码器不足以验收。此次只验证独立容器 `redroid-clean`（官方 A14，镜像 ID `7eb65a01b9ef`），不代表主容器已切换。
+宿主 booted `9ik29swx8kf7m8gna59ab0lvc78kzfv4`，current `nh5j4mhdq8ygx7hx7zzcw241i22slqlw`；
+boot.img md5 `7b68412cf7b369df580aa8855192b87e`，运行中 FDT md5 `f56f0e7e708b2b4be7ae7edf7a6d543a`。无新系统闭包。
+
+- `nixos/venus-redroid-a14.patch` 对应 dragon-waydroid/android_external_v4l2_codec2 的 `898ef31dbd70f37e2b6b233d57d0312228975225`。A14 头文件及容器系统库链接 common、components、plugin_store。补丁回放后源码与实测源树相同。板包仍分发编好的 Android 库，非 Nix 源码重建。
+- CPU 读 GBM、libyuv 转 NV12，按协商 stride 填入 MMAP；压缩输出经 MMAP 复制给 C2；帧率遵循 C2 设置。components md5 `d85502b175f858f5ff27b1fcc30bea20`。Nix 产物 `zawjmc2mdxfi7g6wzqd00ln4zrw98dp7-venus-redroid-hw` 的 25 个文件与设备 overlay 逐个 SHA-256 相同。
+- `~/.cache/ai-agent/venus-c2-1225/release/`：`logcat.txt` 08:14:29.202 `Created component [c2.v4l2.avc.encoder]`；`hal` 记录库映射与设备 fd。scrcpy 5.0.1 无窗口、无音频、未指定编码器，`swipe.mp4` 720×1280，2019 帧 / 59.394 秒，首帧对截屏 RGB SSIM 0.984。`moving/sr.mp4` 450 帧；另见同级 `repeat/` 重连 667 帧。三片均通过 ffmpeg -xerror 全片解码，未测 GUI 端延迟和音频。

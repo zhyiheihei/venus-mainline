@@ -402,3 +402,23 @@ L3 成立（闭包 `3mfcjjfp…`，`Loaded GMU firmware v3.1.8`、`wlan0 UP 192.
 | 闭包 | `gz0vfp43y6ns04436dsp9f41ay754mvr-nixos-system-venus-27.05pre1143916.23bf3288d87f`（`--no-reboot`，booted `9ik29…` 不变） |
 | 验证 | `getprop debug.stagefright.ccodec=4`；`--list-encoders` 首项 `c2.v4l2.avc.encoder (hw) [vendor]`；**默认不带 `--video-encoder` 的 scrcpy** 录制 rc=0，logcat `Created component [c2.v4l2.avc.encoder]`，无硬复位 |
 | 结论 | `ccodec=1` 在 AOSP `Codec2InfoBuilder` 里把软件 c2.android rank=1、vendor `.avc.encoder` rank=UINT32_MAX；改成 4 后硬件排第一，与 RK3588 的 `ccodec=4` 一致 |
+
+## M22（2026-12-25）：redroid-clean，Android 14 硬编画面与持续出帧
+
+仅重启测试容器，未部署宿主。以下各轮共享 booted `9ik29swx8kf7m8gna59ab0lvc78kzfv4`，boot.img `7b68412cf7b369df580aa8855192b87e`。
+六件套 md5：kernel `b0f91c0b12216052d47c21c81c3dfef2`、运行中 FDT `f56f0e7e708b2b4be7ae7edf7a6d543a`、
+initrd `a8bb34095e4ceb930767aeb5c749bd34`、booted init `30e41e36c26d02b60573cb01b643cb50`、
+profile（readlink -f 含换行）`99778d4a878c56101ecf37c85377e690`、/proc/cmdline `09d7ea729bad22896ba8ef1be875ad94`。
+证据目录 `~/.cache/ai-agent/venus-c2-1225/`，各行目录下有 logcat、MP4、逐包 PTS 或源码快照。
+
+| 轮次 | 变量与判据 | 结果 / 结论 |
+|---|---|---|
+| uv / motion | 紧凑 NV12 的 UV 源偏移从 wh/2 改为 wh，对比截屏 | 不再取 Y 下半区作色度。仍有坏帧和中断，不能算修完 |
+| trace | 加逐帧队列日志 | 有出队和完成回调；12 秒仅 31 帧，末 PTS 6.30 s，不能凭帧少认定死锁 |
+| yuv | 标量 RGBA 转换换 libyuv | 131 帧，fferr 仍有 `Invalid level prefix`，单改输入不够 |
+| capture | CAPTURE 改 MMAP，按 offset、bytesused 拷入 C2，严格解码 | 146 帧，无上述 H.264 错误；未证明原 DMABUF 路径具体哪一步破坏数据 |
+| cost / plane | 同次编码交替测直读与先复制，再换 CopyPlane | 直读转换中位 154.6 ms；先 memcpy 33.1 + 转换 3.0 ms；CopyPlane 约 22.5 + 2.7 ms。plane 16 秒 529 帧 |
+| usage | 声明 CPU_READ，检查录屏中断 | 复制仍约 22.6 ms。独立发现 logcat.txt:32456–32470 相邻 PTS 相差 1989 µs，`Setting framerate to 503 failed`，随后 `Pending dequeue output buffer request cancelled`。不能反推所有旧录屏都是这个原因 |
+| fps | 去掉相邻时间戳倒数调帧率，保留接口请求 | 32 秒 976 帧，末 PTS 31.299 s，无 503 错误 |
+| release / repeat | 去诊断后的整体验收，非单变量归因 | scrcpy 60 秒 2019 帧、重连 20 秒 667 帧；两次时间戳严格递增，最大间隔 233 / 250 ms。首次退出有 Killing the server 警告，第二次正常清理 |
+| release/moving | Android screenrecord 录真实滑动，核对首尾与全片 | 15 秒 450 帧，末 PTS 14.4125 s，首尾桌面正确，严格解码通过。纯静态桌面另一次 10 秒只出 2 帧，不用静态画面判断吞吐 |

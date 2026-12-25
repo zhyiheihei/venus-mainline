@@ -2,11 +2,11 @@
 
 小米 11（venus / SM8350）的 standalone NixOS，同时以 `nixosModules.venus` 供 nixos-config 的 fleet 主机使用。目标是系统跑通、WiFi 可用、串口可用、日志里不留异常。
 
-## 当前状态（2026-12-25，里程碑 M20：reDroid Codec2 硬件 H.264 编码）
+## 当前状态（2026-12-25，里程碑 M22：reDroid A14 硬编连续录制）
 
-当前工作分支 `experiment/omnipha-upstream`：内核源 `omnipha/linux-qualcomm-sm8350`
+`fix/venus-codec2-a14` 基于 `experiment/omnipha-upstream`：内核源 `omnipha/linux-qualcomm-sm8350`
 （Linux 7.3.8，rev `57cdeee3146d2d67f95f132c4e6d30f9e89a5bc7`），本仓库只保留 NixOS 适配。
-当前 userspace 闭包 `gz0vfp43y6ns04436dsp9f41ay754mvr-nixos-system-venus-27.05pre1143916.23bf3288d87f`
+M22 测试时宿主 userspace 闭包 `nh5j4mhdq8ygx7hx7zzcw241i22slqlw-nixos-system-venus-27.05pre1143916.23bf3288d87f`
 （booted `9ik29swx8kf7m8gna59ab0lvc78kzfv4-…`，7.3.8）；boot.img md5 `7b68412cf7b369df580aa8855192b87e`
 （已套 0003/0004/0005 iris non-pixel 补丁）；`/nix` 整盘 229G，另有 6 GiB 加密 swap `sda29`（M9）。
 
@@ -17,12 +17,16 @@ IR（lirc0/rc0）、NFC（nfc0）、相机（`media0` + `video2..18` + ov13b10�
 Venus VPU：`&iris` 已启用（`qcom/vpu/vpu20_4v.mbn`），`/dev/video0` = Iris Decoder、`/dev/video1` = Iris Encoder，
 V4L2 H.264 解码 1280×720 5 帧亮度 MSE=0 已验证。`/dev/video0,1` 现为 iris（相机在 video2..18）。
 
-reDroid（M20）：官方 `redroid/redroid:14.0.0-latest` + host GPU + 叠加 `nixos/venus-redroid-hw/`
-（v4l2_codec2 Codec2 HAL 与修复库），透传 `/dev/video0`、`/dev/video1`、`/dev/dma_heap`。
+reDroid（M22，独立 `redroid-clean`，非主容器）：官方 `redroid/redroid:14.0.0-latest` + host GPU + 叠加 `nixos/venus-redroid-hw/`
+（Codec2 HAL 与 Android 14 同版库），透传 `/dev/video0`、`/dev/video1`、`/dev/dma_heap`。
 `redroid.common.rc` 置 `debug.stagefright.ccodec=4`，**默认 scrcpy 即选 `c2.v4l2.avc.encoder`**
 （设 1 会让 AOSP 把 c2.android 排 1、vendor avc encoder 排 UINT32_MAX；4 与 RK3588 一致）。
 保留 `fake_battery=1`、显式 `ro.hardware.vulkan=freedreno`、`entrypoint=/system/bin/init` + `second_stage` 和 `/run`/`/dev/socket` tmpfs（podman 下必需）。
+`nixos/venus-redroid-a14.patch` 基于 `dragon-waydroid/android_external_v4l2_codec2` 的 `898ef31`。
+不要混用 A13 框架库或加 LD_PRELOAD。更新镜像时核对 A14 ABI，实测滑动录屏、PTS、首尾帧和全片解码；
+只看 `--list-encoders` 和 scrcpy 退出码不够。测试通道为本机 adb `-P 5039 -s 127.0.0.1:15558` → 设备 `127.0.0.1:5558`。
 已知遗留：
+- HAL 枚举设备时仍报 `Unhandled pixelformat` 和 `Unknown profile: 15/16`，不能据此断言编码失败。
 - v4l2_codec2 HEVC/VP9 decoder 未实测；默认已走硬件 H.264 encoder（`ccodec=4`）。
 - V4L2 流结束时 `qcom-iris ... error in etb done` 日志（解码输出仍正确）。
 - ALS stream 触发 SLPI `SNS_SEE_I_*` 崩溃（vendor sensor config v4 vs persist registry v6）；

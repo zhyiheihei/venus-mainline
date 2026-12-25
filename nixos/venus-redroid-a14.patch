@@ -9,14 +9,14 @@ index 4e44fed..6230e68 100644
 -    mV4l2Buffer.memory = V4L2_MEMORY_DMABUF;
      mPlaneMappings.resize(mV4l2Buffer.length);
  }
-
+ 
 @@ -1216,7 +1215,7 @@ std::vector<base::ScopedFD> V4L2Device::getDmabufsForV4L2Buffer(int index, size_
  }
-
+ 
  std::vector<uint32_t> V4L2Device::preferredInputFormat(Type type) {
 -    if (type == Type::kEncoder) return {V4L2_PIX_FMT_NV12M, V4L2_PIX_FMT_NV12};
 +    if (type == Type::kEncoder) return {V4L2_PIX_FMT_NV12, V4L2_PIX_FMT_NV12M};
-
+ 
      return {};
  }
 diff --git a/common/V4L2DevicePoller.cpp b/common/V4L2DevicePoller.cpp
@@ -25,37 +25,37 @@ index 5f2d0a5..d78236c 100644
 +++ b/common/V4L2DevicePoller.cpp
 @@ -86,8 +86,6 @@ bool V4L2DevicePoller::stopPolling() {
  }
-
+ 
  bool V4L2DevicePoller::isPolling() const {
 -    ALOG_ASSERT(mClientTaskTunner->RunsTasksInCurrentSequence());
 -
      return mPollThread.IsRunning();
  }
-
+ 
 diff --git a/common/VideoPixelFormat.cpp b/common/VideoPixelFormat.cpp
 index 661a5d8..ebec66b 100644
 --- a/common/VideoPixelFormat.cpp
 +++ b/common/VideoPixelFormat.cpp
 @@ -5,6 +5,7 @@
  // Note: only necessary functions are ported from video_types.cc
-
+ 
  #include <v4l2_codec2/common/VideoPixelFormat.h>
 +#include <base/stl_util.h>
-
+ 
  #include <base/bits.h>
  #include <utils/Log.h>
 @@ -237,7 +238,7 @@ size_t allocationSize(VideoPixelFormat format, const android::ui::Size& coded_si
-
+ 
  android::ui::Size planeSize(VideoPixelFormat format, size_t plane,
                              const android::ui::Size& coded_size) {
 -    ALOG_ASSERT(isValidPlane(plane, format));
 +    ALOG_ASSERT(isValidPlane(format, plane));
-
+ 
      int width = coded_size.width;
      int height = coded_size.height;
 @@ -257,7 +258,7 @@ android::ui::Size planeSize(VideoPixelFormat format, size_t plane,
  }
-
+ 
  int planeHorizontalBitsPerPixel(VideoPixelFormat format, size_t plane) {
 -    ALOG_ASSERT(isValidPlane(plane, format));
 +    ALOG_ASSERT(isValidPlane(format, plane));
@@ -64,13 +64,13 @@ index 661a5d8..ebec66b 100644
      ALOG_ASSERT(bitsPerElement % horizPixelsPerElement == 0);
 @@ -265,7 +266,7 @@ int planeHorizontalBitsPerPixel(VideoPixelFormat format, size_t plane) {
  }
-
+ 
  int planeBitsPerPixel(VideoPixelFormat format, size_t plane) {
 -    ALOG_ASSERT(isValidPlane(plane, format));
 +    ALOG_ASSERT(isValidPlane(format, plane));
      return planeHorizontalBitsPerPixel(format, plane) / SampleSize(format, plane).height;
  }
-
+ 
 diff --git a/components/Android.bp b/components/Android.bp
 index 5bee73b..bf09063 100644
 --- a/components/Android.bp
@@ -91,7 +91,7 @@ index 5bee73b..bf09063 100644
 +        "libGLESv3",
 +        "libyuv",
      ],
-
+ 
      cflags: [
 diff --git a/components/DmaInput.cpp b/components/DmaInput.cpp
 new file mode 100644
@@ -349,15 +349,15 @@ index a3f8837..18cd681 100644
 --- a/components/V4L2ComponentFactory.cpp
 +++ b/components/V4L2ComponentFactory.cpp
 @@ -7,7 +7,9 @@
-
+ 
  #include <v4l2_codec2/components/V4L2ComponentFactory.h>
-
+ 
 -#include <codec2/hidl/1.0/InputBufferManager.h>
 +namespace android { namespace hardware { namespace media { namespace c2 { namespace V1_0 { namespace utils {
 +struct InputBufferManager { static void setNotificationInterval(long intervalNs); };
 +}}}}}}
  #include <log/log.h>
-
+ 
  #include <v4l2_codec2/common/V4L2ComponentCommon.h>
 @@ -49,7 +51,7 @@ V4L2ComponentFactory::V4L2ComponentFactory(const std::string& componentName, boo
      // pessimistically. Basing the interval on frame timing can be suboptimal if
@@ -368,12 +368,82 @@ index a3f8837..18cd681 100644
      uint32_t delayCount = 0;
      for (auto c : kAllCodecs) {
          delayCount = std::max(delayCount, V4L2DecodeInterface::getOutputDelay(c));
+diff --git a/components/V4L2DecodeInterface.cpp b/components/V4L2DecodeInterface.cpp
+index 32483be..50b5d58 100644
+--- a/components/V4L2DecodeInterface.cpp
++++ b/components/V4L2DecodeInterface.cpp
+@@ -10,6 +10,7 @@
+ #include <C2PlatformSupport.h>
+ #include <SimpleC2Interface.h>
+ #include <android/hardware/graphics/common/1.0/types.h>
++#include <cutils/properties.h>
+ #include <log/log.h>
+ #include <media/stagefright/foundation/MediaDefs.h>
+ 
+@@ -47,9 +48,14 @@ size_t calculateInputBufferSize(size_t area) {
+               area, k4KArea);
+     }
+ 
++    // Some decoders require bitstream buffers larger than these estimates whatever the stream
++    // (Qualcomm's iris: 17694720 bytes), and refuse to queue smaller ones. The device sets it.
++    const size_t deviceMinimum = static_cast<size_t>(
++            property_get_int64("ro.vendor.v4l2_codec2.min_input_buffer_size", 0));
++
+     // Enlarge the input buffer for 4k video
+-    if (area > k1080pArea) return kInputBufferSizeFor4K;
+-    return kInputBufferSizeFor1080p;
++    if (area > k1080pArea) return std::max(kInputBufferSizeFor4K, deviceMinimum);
++    return std::max(kInputBufferSizeFor1080p, deviceMinimum);
+ }
+ }  // namespace
+ 
+diff --git a/components/V4L2Decoder.cpp b/components/V4L2Decoder.cpp
+index 9ab86e5..6f03e90 100644
+--- a/components/V4L2Decoder.cpp
++++ b/components/V4L2Decoder.cpp
+@@ -26,6 +26,8 @@ namespace {
+ constexpr size_t kNumInputBuffers = 16;
+ // Extra buffers for transmitting in the whole video pipeline.
+ constexpr size_t kNumExtraOutputBuffers = 4;
++// What to assume when the driver has no V4L2_CID_MIN_BUFFERS_FOR_CAPTURE control.
++constexpr size_t kDefaultMinBuffersForCapture = 4;
+ 
+ // Currently we only support flexible pixel 420 format YCBCR_420_888 in Android.
+ // Here is the list of flexible 420 format.
+@@ -176,7 +178,11 @@ bool V4L2Decoder::setupInputFormat(const uint32_t inputPixelFormat, const size_t
+     }
+ 
+     // Setup the input format.
+-    auto format = mInputQueue->setFormat(inputPixelFormat, ui::Size(), inputBufferSize, 0);
++    // A stateful decoder learns the real coded size from the stream (V4L2_EVENT_SOURCE_CHANGE), but
++    // some, such as Qualcomm's iris, refuse to request buffers (-EINVAL, "current session not
++    // supported") while the input format still has a 0x0 size. Start from a plausible size.
++    auto format = mInputQueue->setFormat(inputPixelFormat, ui::Size(1280, 720), inputBufferSize,
++                                         0);
+     if (!format) {
+         ALOGE("Failed to call IOCTL to set input format.");
+         return false;
+@@ -665,8 +671,12 @@ std::optional<size_t> V4L2Decoder::getNumOutputBuffers() {
+     memset(&ctrl, 0, sizeof(ctrl));
+     ctrl.id = V4L2_CID_MIN_BUFFERS_FOR_CAPTURE;
+     if (mDevice->ioctl(VIDIOC_G_CTRL, &ctrl) != 0) {
+-        ALOGE("ioctl() failed: VIDIOC_G_CTRL");
+-        return std::nullopt;
++        // Not every driver exposes the control (Qualcomm's iris on the Steam Frame answers
++        // EINVAL). Its default is 4, and requesting buffers makes the driver raise a count that
++        // is too low, so carry on with that instead of failing the whole decoder.
++        ALOGW("VIDIOC_G_CTRL(V4L2_CID_MIN_BUFFERS_FOR_CAPTURE) failed; assuming %zu",
++              kDefaultMinBuffersForCapture);
++        ctrl.value = kDefaultMinBuffersForCapture;
+     }
+     ALOGV("%s() V4L2_CID_MIN_BUFFERS_FOR_CAPTURE returns %u", __func__, ctrl.value);
+ 
 diff --git a/components/V4L2EncodeComponent.cpp b/components/V4L2EncodeComponent.cpp
 index b266a6e..f9bd73b 100644
 --- a/components/V4L2EncodeComponent.cpp
 +++ b/components/V4L2EncodeComponent.cpp
 @@ -26,7 +26,6 @@
-
+ 
  #include <v4l2_codec2/common/Common.h>
  #include <v4l2_codec2/common/EncodeHelpers.h>
 -#include <v4l2_codec2/common/FormatConverter.h>
@@ -381,14 +451,14 @@ index b266a6e..f9bd73b 100644
  #include <v4l2_codec2/components/BitstreamBuffer.h>
  #include <v4l2_codec2/components/V4L2EncodeInterface.h>
 @@ -38,155 +37,33 @@ namespace android {
-
+ 
  namespace {
-
+ 
 -const VideoPixelFormat kInputPixelFormat = VideoPixelFormat::NV12;
 -
  // The peak bitrate in function of the target bitrate, used when the bitrate mode is VBR.
  constexpr uint32_t kPeakBitrateMultiplier = 2u;
-
+ 
 -// Get the video frame layout from the specified |inputBlock|.
 -// TODO(dstaessens): Clean up code extracting layout from a C2GraphicBlock.
 -std::optional<std::vector<VideoFramePlane>> getVideoFrameLayout(const C2ConstGraphicBlock& block,
@@ -558,7 +628,7 @@ index b266a6e..f9bd73b 100644
 +    if (block.fence().wait(1000000000) != C2_OK) return nullptr;
 +    return std::make_unique<VideoEncoder::InputFrame>(std::move(gb), index, timestamp);
  }
-
+ 
  // Check whether the specified |profile| is an H.264 profile.
 @@ -396,7 +273,7 @@ c2_status_t V4L2EncodeComponent::flush_sm(flush_mode_t mode,
      // can't be immediately discarded using onWorkDone() later.
@@ -567,21 +637,21 @@ index b266a6e..f9bd73b 100644
 -                                                             mWeakThis, &done, flushedWork));
 +                                                             mWeakThis, &done));
      done.Wait();
-
+ 
      return C2_OK;
 @@ -451,8 +328,6 @@ void V4L2EncodeComponent::stopTask(::base::WaitableEvent* done) {
      // Flushing the encoder will abort all pending work.
      flush();
-
+ 
 -    mInputFormatConverter.reset();
 -
      mEncoder.reset();
      mOutputBlockPool.reset();
-
+ 
 @@ -496,54 +371,9 @@ void V4L2EncodeComponent::queueTask(std::unique_ptr<C2Work> work) {
          return;
      }
-
+ 
 -    // If conversion is required but no free buffers are available we queue the work item.
 -    if (mInputFormatConverter && !mInputFormatConverter->isReady()) {
 -        ALOGV("Input format convertor ran out of buffers");
@@ -636,7 +706,7 @@ index b266a6e..f9bd73b 100644
 @@ -559,15 +389,6 @@ void V4L2EncodeComponent::drainTask(drain_mode_t /*drainMode*/) {
      ALOGV("%s()", __func__);
      ALOG_ASSERT(mEncoderTaskRunner->RunsTasksInCurrentSequence());
-
+ 
 -    // We can only start draining if all work has been queued in the encoder, so we mark the last
 -    // item waiting for conversion as EOS if required.
 -    if (!mInputConverterQueue.empty()) {
@@ -652,7 +722,7 @@ index b266a6e..f9bd73b 100644
 @@ -618,20 +439,8 @@ void V4L2EncodeComponent::onDrainDone(bool success) {
      mWorkQueue.pop_front();
  }
-
+ 
 -void V4L2EncodeComponent::flushTask(::base::WaitableEvent* done,
 -                                    std::list<std::unique_ptr<C2Work>>* const flushedWork) {
 -    ALOGV("%s()", __func__);
@@ -669,7 +739,7 @@ index b266a6e..f9bd73b 100644
 -        }
 -    }
      done->Signal();
-
+ 
      flush();
 @@ -649,11 +458,8 @@ void V4L2EncodeComponent::setListenerTask(const std::shared_ptr<Listener>& liste
  bool V4L2EncodeComponent::initializeEncoder() {
@@ -677,16 +747,16 @@ index b266a6e..f9bd73b 100644
      ALOG_ASSERT(mEncoderTaskRunner->RunsTasksInCurrentSequence());
 -    ALOG_ASSERT(!mInputFormatConverter);
      ALOG_ASSERT(!mEncoder);
-
+ 
 -    mLastFrameTime = std::nullopt;
 -
      // Get the requested profile and level.
      C2Config::profile_t outputProfile = mInterface->getOutputProfile();
-
+ 
 @@ -665,15 +471,7 @@ bool V4L2EncodeComponent::initializeEncoder() {
          h264Level = c2LevelToV4L2Level(mInterface->getOutputLevel());
      }
-
+ 
 -    // Get the stride used by the C2 framework, as this might be different from the stride used by
 -    // the V4L2 encoder.
 -    std::optional<uint32_t> stride =
@@ -697,12 +767,12 @@ index b266a6e..f9bd73b 100644
 -        return false;
 -    }
 +    const uint32_t stride = mInterface->getInputVisibleSize().width;
-
+ 
      // Get the requested bitrate mode and bitrate. The C2 framework doesn't offer a parameter to
      // configure the peak bitrate, so we use a multiple of the target bitrate.
 @@ -687,7 +485,7 @@ bool V4L2EncodeComponent::initializeEncoder() {
      mBitrate = mInterface->getBitrate();
-
+ 
      mEncoder = V4L2Encoder::create(
 -            outputProfile, h264Level, mInterface->getInputVisibleSize(), *stride,
 +            outputProfile, h264Level, mInterface->getInputVisibleSize(), stride,
@@ -712,7 +782,7 @@ index b266a6e..f9bd73b 100644
 @@ -701,17 +499,6 @@ bool V4L2EncodeComponent::initializeEncoder() {
          return false;
      }
-
+ 
 -    // Add an input format convertor if the device doesn't support the requested input format.
 -    ALOGV("Creating input format convertor (%s)",
 -          videoPixelFormatToString(mEncoder->inputFormat()).c_str());
@@ -726,11 +796,11 @@ index b266a6e..f9bd73b 100644
 -
      return true;
  }
-
+ 
 @@ -785,24 +572,11 @@ bool V4L2EncodeComponent::encode(C2ConstGraphicBlock block, uint64_t index, int6
      ALOGV("Encoding input block (index: %" PRIu64 ", timestamp: %" PRId64 ", size: %dx%d)", index,
            timestamp, block.width(), block.height());
-
+ 
 -    // Dynamically adjust framerate based on the frame's timestamp if required.
 -    constexpr int64_t kMaxFramerateDiff = 5;
 -    if (mLastFrameTime && (timestamp > *mLastFrameTime)) {
@@ -746,7 +816,7 @@ index b266a6e..f9bd73b 100644
 -
      // Update dynamic encoding parameters (bitrate, framerate, key frame) if requested.
      if (!updateEncodingParameters()) return false;
-
+ 
      // Create an input frame from the graphic block.
 -    std::unique_ptr<V4L2Encoder::InputFrame> frame = CreateInputFrame(block, index, timestamp);
 +    auto frame = CreateInputFrame(block, mEncoder->visibleSize(), index, timestamp);
@@ -754,7 +824,7 @@ index b266a6e..f9bd73b 100644
          ALOGE("Failed to create video frame from input block (index: %" PRIu64
                ", timestamp: %" PRId64 ")",
 @@ -826,19 +600,8 @@ void V4L2EncodeComponent::flush() {
-
+ 
      // Report all queued work items as aborted.
      std::list<std::unique_ptr<C2Work>> abortedWorkItems;
 -    while (!mInputConverterQueue.empty()) {
@@ -786,12 +856,12 @@ index b266a6e..f9bd73b 100644
          reportError(status);
 +        return;
      }
-
+ 
      *buffer = std::make_unique<BitstreamBuffer>(std::move(block), 0, size);
 @@ -884,21 +648,6 @@ void V4L2EncodeComponent::onInputBufferDone(uint64_t index) {
      LOG_ASSERT(!work->input.buffers.empty());
      work->input.buffers.front().reset();
-
+ 
 -    // Return the block to the convertor if required. If we have buffers awaiting conversion, we can
 -    // now attempt to convert and encode them again.
 -    if (mInputFormatConverter) {
@@ -827,7 +897,7 @@ index 03d8c37..be7268c 100644
 @@ -382,17 +382,10 @@ void V4L2EncodeInterface::Initialize(const C2String& name) {
                      .withConstValue(new C2StreamBufferTypeSetting::input(0u, C2BufferData::GRAPHIC))
                      .build());
-
+ 
 -    // TODO(b/167640667) Add VIDEO_ENCODER flag once input convertor is not enabled by default.
 -    // When using the format convertor (which is currently always enabled) it's not useful to add
 -    // the VIDEO_ENCODER buffer flag for input buffers here. Currently zero-copy is not supported
@@ -843,7 +913,7 @@ index 03d8c37..be7268c 100644
 +                         .withConstValue(new C2StreamUsageTuning::input(
 +                                 0u, static_cast<uint64_t>(BufferUsage::GPU_TEXTURE)))
 +                         .build());
-
+ 
      addParameter(
              DefineParam(mOutputFormat, C2_PARAMKEY_OUTPUT_STREAM_BUFFER_TYPE)
 diff --git a/components/V4L2Encoder.cpp b/components/V4L2Encoder.cpp
@@ -852,14 +922,14 @@ index d38767b..54131ce 100644
 +++ b/components/V4L2Encoder.cpp
 @@ -8,6 +8,7 @@
  #include <v4l2_codec2/components/V4L2Encoder.h>
-
+ 
  #include <stdint.h>
 +#include "DmaInput.h"
  #include <optional>
  #include <vector>
-
+ 
 @@ -300,9 +301,6 @@ void V4L2Encoder::handleEncodeRequest() {
-
+ 
      // Check if the device has free input buffers available. If not we'll switch to the
      // WAITING_FOR_INPUT_BUFFERS state, and resume encoding once we've dequeued an input buffer.
 -    // Note: The input buffers are not copied into the device's input buffers, but rather a memory
@@ -869,7 +939,7 @@ index d38767b..54131ce 100644
          ALOGV("Waiting for device to return input buffers");
          setState(State::WAITING_FOR_V4L2_BUFFER);
 @@ -463,36 +461,26 @@ bool V4L2Encoder::configureInputFormat(VideoPixelFormat inputFormat, uint32_t st
-
+ 
      // First try to use the requested pixel format directly.
      std::optional<struct v4l2_format> format;
 -    auto fourcc = Fourcc::fromVideoPixelFormat(inputFormat, false);
@@ -877,7 +947,7 @@ index d38767b..54131ce 100644
      if (fourcc) {
          format = mInputQueue->setFormat(fourcc->toV4L2PixFmt(), mVisibleSize, 0, stride);
      }
-
+ 
 -    // If the device doesn't support the requested input format we'll try the device's preferred
 -    // input pixel formats and use a format convertor. We need to try all formats as some formats
 -    // might not be supported for the configured output format.
@@ -895,7 +965,7 @@ index d38767b..54131ce 100644
 +        ALOGE("Encoder requires single-buffer NV12");
          return false;
      }
-
+ 
      // Check whether the negotiated input format is valid. The coded size might be adjusted to match
      // encoder minimums, maximums and alignment requirements of the currently selected formats.
      auto layout = V4L2Device::v4L2FormatToVideoFrameLayout(*format);
@@ -904,7 +974,7 @@ index d38767b..54131ce 100644
          ALOGE("Invalid input layout");
          return false;
      }
-
+ 
      mInputLayout = layout.value();
 +    mInputSize = format->fmt.pix_mp.plane_fmt[0].sizeimage;
      if (!contains(Rect(mInputLayout->mCodedSize.width, mInputLayout->mCodedSize.height),
@@ -921,11 +991,11 @@ index d38767b..54131ce 100644
 -    auto planes = frame->planes();
      auto index = frame->index();
      auto timestamp = frame->timestamp();
-
+ 
 @@ -759,30 +742,12 @@ bool V4L2Encoder::enqueueInputBuffer(std::unique_ptr<InputFrame> frame) {
               .tv_usec = static_cast<time_t>(timestamp % ::base::Time::kMicrosecondsPerSecond)});
      size_t bufferId = buffer->bufferId();
-
+ 
 -    for (size_t i = 0; i < buffer->planesCount(); ++i) {
 -        // Single-buffer input format may have multiple color planes, so bytesUsed of the single
 -        // buffer should be sum of each color planes' size.
@@ -958,11 +1028,11 @@ index d38767b..54131ce 100644
 +        ALOGE("Failed to queue DMA-BUF input");
          return false;
      }
-
+ 
 @@ -818,10 +783,8 @@ bool V4L2Encoder::enqueueOutputBuffer() {
-
+ 
      size_t bufferId = buffer->bufferId();
-
+ 
 -    std::vector<int> fds;
 -    fds.push_back(bitstreamBuffer->dmabuf->handle()->data[0]);
 -    if (!std::move(*buffer).queueDMABuf(fds)) {
@@ -975,7 +1045,7 @@ index d38767b..54131ce 100644
 @@ -899,7 +862,14 @@ bool V4L2Encoder::dequeueOutputBuffer() {
          return false;
      }
-
+ 
 -    size_t encodedDataSize = buffer->getPlaneBytesUsed(0) - buffer->getPlaneDataOffset(0);
 +    const size_t used = buffer->getPlaneBytesUsed(0);
 +    const size_t offset = buffer->getPlaneDataOffset(0);
@@ -1006,7 +1076,7 @@ index d38767b..54131ce 100644
              // No need to inject SPS or PPS before IDR frames, we can just return the buffer as-is.
              mOutputBufferDoneCb.Run(encodedDataSize, timestamp.InMicroseconds(),
 @@ -977,9 +957,7 @@ bool V4L2Encoder::dequeueOutputBuffer() {
-
+ 
      // Queue a new output buffer to replace the one we dequeued.
      buffer = nullptr;
 -    enqueueOutputBuffer();
@@ -1014,30 +1084,30 @@ index d38767b..54131ce 100644
 -    return true;
 +    return enqueueOutputBuffer();
  }
-
+ 
  bool V4L2Encoder::createInputBuffers() {
 @@ -988,14 +966,15 @@ bool V4L2Encoder::createInputBuffers() {
      ALOG_ASSERT(!mInputQueue->isStreaming());
      ALOG_ASSERT(mInputBuffers.empty());
-
+ 
 -    // No memory is allocated here, we just generate a list of buffers on the input queue, which
 -    // will hold memory handles to the real buffers.
      if (mInputQueue->allocateBuffers(kInputBufferCount, V4L2_MEMORY_DMABUF) < kInputBufferCount) {
          ALOGE("Failed to create V4L2 input buffers.");
          return false;
      }
-
+ 
      mInputBuffers.resize(mInputQueue->allocatedBuffersCount());
 +    mDmaInput = std::make_unique<DmaInput>(mInputBuffers.size(), mVisibleSize,
 +            mInputLayout->mPlanes[0].mStride, mInputLayout->mPlanes[1].mOffset, mInputSize);
 +    if (!mDmaInput->valid()) return false;
      return true;
  }
-
+ 
 @@ -1005,9 +984,7 @@ bool V4L2Encoder::createOutputBuffers() {
      ALOG_ASSERT(!mOutputQueue->isStreaming());
      ALOG_ASSERT(mOutputBuffers.empty());
-
+ 
 -    // No memory is allocated here, we just generate a list of buffers on the output queue, which
 -    // will hold memory handles to the real buffers.
 -    if (mOutputQueue->allocateBuffers(kOutputBufferCount, V4L2_MEMORY_DMABUF) <
@@ -1050,9 +1120,9 @@ index e3e19c2..82c1635 100644
 --- a/components/VideoEncoder.cpp
 +++ b/components/VideoEncoder.cpp
 @@ -6,13 +6,7 @@
-
+ 
  namespace android {
-
+ 
 -VideoEncoder::InputFrame::InputFrame(std::vector<int>&& fds, std::vector<VideoFramePlane>&& planes,
 -                                     VideoPixelFormat pixelFormat, uint64_t index,
 -                                     int64_t timestamp)
@@ -1063,7 +1133,7 @@ index e3e19c2..82c1635 100644
 -        mTimestamp(timestamp) {}
 +VideoEncoder::InputFrame::InputFrame(sp<GraphicBuffer> buffer, uint64_t index, int64_t timestamp)
 +      : mBuffer(std::move(buffer)), mIndex(index), mTimestamp(timestamp) {}
-
+ 
  }  // namespace android
 diff --git a/components/include/v4l2_codec2/components/V4L2EncodeComponent.h b/components/include/v4l2_codec2/components/V4L2EncodeComponent.h
 index 0b150e4..36a2d49 100644
@@ -1071,12 +1141,12 @@ index 0b150e4..36a2d49 100644
 +++ b/components/include/v4l2_codec2/components/V4L2EncodeComponent.h
 @@ -26,7 +26,6 @@
  namespace android {
-
+ 
  struct BitstreamBuffer;
 -class FormatConverter;
  class VideoEncoder;
  class V4L2EncodeInterface;
-
+ 
 @@ -80,10 +79,7 @@ private:
      void drainTask(drain_mode_t drainMode);
      // Called on the encoder thread when a drain is completed.
@@ -1088,11 +1158,11 @@ index 0b150e4..36a2d49 100644
 +    void flushTask(::base::WaitableEvent* done);
      // Set the component listener on the encoder thread.
      void setListenerTask(const std::shared_ptr<Listener>& listener, ::base::WaitableEvent* done);
-
+ 
 @@ -148,20 +144,12 @@ private:
      // The component's listener to be notified when events occur, only accessed on encoder thread.
      std::shared_ptr<Listener> mListener;
-
+ 
 -    // The queue of encode work items waiting for free buffers in the input convertor.
 -    std::queue<std::unique_ptr<C2Work>> mInputConverterQueue;
 -    // An input format convertor will be used if the device doesn't support the video's format.
@@ -1109,7 +1179,7 @@ index 0b150e4..36a2d49 100644
 -
      // Whether we need to extract and submit CSD (codec-specific data, e.g. H.264 SPS).
      bool mExtractCSD = false;
-
+ 
 diff --git a/components/include/v4l2_codec2/components/V4L2EncodeInterface.h b/components/include/v4l2_codec2/components/V4L2EncodeInterface.h
 index fefebf0..47af123 100644
 --- a/components/include/v4l2_codec2/components/V4L2EncodeInterface.h
@@ -1117,13 +1187,13 @@ index fefebf0..47af123 100644
 @@ -49,9 +49,6 @@ public:
      // Get the requested framerate.
      float getFramerate() const { return mFrameRate->value; }
-
+ 
 -    // Request changing the framerate to the specified value.
 -    void setFramerate(uint32_t framerate) { mFrameRate->value = framerate; }
 -
  protected:
      void Initialize(const C2String& name);
-
+ 
 diff --git a/components/include/v4l2_codec2/components/V4L2Encoder.h b/components/include/v4l2_codec2/components/V4L2Encoder.h
 index d7b55c0..17c001f 100644
 --- a/components/include/v4l2_codec2/components/V4L2Encoder.h
@@ -1135,31 +1205,31 @@ index d7b55c0..17c001f 100644
 -    static constexpr size_t kInputBufferCount = 2;
 +    static constexpr size_t kInputBufferCount = 8;
      static constexpr size_t kOutputBufferCount = 2;
-
+ 
      static std::unique_ptr<VideoEncoder> create(
 @@ -177,6 +177,8 @@ private:
-
+ 
      // List of frames associated with each buffer in the V4L2 device input queue.
      std::vector<std::unique_ptr<InputFrame>> mInputBuffers;
 +    std::unique_ptr<class DmaInput> mDmaInput;
 +    size_t mInputSize = 0;
      // List of bitstream buffers associated with each buffer in the V4L2 device output queue.
      std::vector<std::unique_ptr<BitstreamBuffer>> mOutputBuffers;
-
+ 
 diff --git a/components/include/v4l2_codec2/components/VideoEncoder.h b/components/include/v4l2_codec2/components/VideoEncoder.h
 index 7e5a3c2..92261a7 100644
 --- a/components/include/v4l2_codec2/components/VideoEncoder.h
 +++ b/components/include/v4l2_codec2/components/VideoEncoder.h
 @@ -10,6 +10,7 @@
  #include <vector>
-
+ 
  #include <base/callback.h>
 +#include <ui/GraphicBuffer.h>
  #include <ui/Size.h>
-
+ 
  #include <v4l2_codec2/common/Common.h>
 @@ -22,28 +23,17 @@ struct BitstreamBuffer;
-
+ 
  class VideoEncoder {
  public:
 -    // The InputFrame class can be used to store raw video frames.
@@ -1179,7 +1249,7 @@ index 7e5a3c2..92261a7 100644
 +        const sp<GraphicBuffer>& buffer() const { return mBuffer; }
          uint64_t index() const { return mIndex; }
          int64_t timestamp() const { return mTimestamp; }
-
+ 
      private:
 -        const std::vector<int> mFds;
 -        std::vector<VideoFramePlane> mPlanes;
@@ -1190,5 +1260,5 @@ index 7e5a3c2..92261a7 100644
 +        uint64_t mIndex;
 +        int64_t mTimestamp;
      };
-
+ 
      using FetchOutputBufferCB =

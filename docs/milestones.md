@@ -884,3 +884,9 @@ boot.img md5 `7b68412cf7b369df580aa8855192b87e`，运行中 FDT md5 `f56f0e7e708
 - `nixos/venus-redroid-a14.patch` 的 DmaInput 用 EGLImage 导入 gralloc，GLES 3.1 计算着色器在 FD660 上按 Iris 的 stride 和 UV 偏移写 NV12，按 V4L2 槽复用 DMA-BUF。压缩码流 CAPTURE 仍走 M22 验证过的 MMAP；非 RGB 输入仍走 libyuv。
 - fleet current `fm1cnrfkrnzfg10qr5054ym72wijl04r`、booted `53xgwjfa79cp2vgv9dgql3y91plj34rk`，boot.img md5 `7b68412cf7b369df580aa8855192b87e`，运行中 FDT md5 `80041f790a8b59dd0dfbfd08a01c1cdb`。主容器热挂的 components.so 与板包及 Nix 产物 `nhq1apzgxrhmgnxjszivi8kphygcqi5p-venus-redroid-hw` 一致，SHA-256 `d04a5ef03ae56fd743f9414d3574b7e8af63f8bfc985ac4a3900881e438ec78f`。尚未更新 fleet lock，重建容器会回到旧库。
 - `~/.cache/ai-agent/venus-dma/`：相同滑动下 HAL CPU 11.27 → 2.18 ms/帧，帧时间戳至 CAPTURE 出队调用中位数 12.63 → 5.28 ms。横竖屏、长录和重连验证见 `docs/experiments.md` M25。另有新旧库均触发的 lmkd 写阻塞，未解决。
+
+## M27（2026-12-25）：reDroid 硬件解码 + 本地屏幕 + 时区/DNS
+
+- `nixos/venus-redroid-a14.patch` 增加 V4L2 decoder 三个适配（非零 coded size、设备最小输入缓冲、默认 4 个 capture 缓冲）；`libv4l2_codec2_components.so` 重编。`gralloc.gbm.so` 增加 YCbCr_420_888（NV12/GR88）支持并去掉 libc++/STL 依赖，32/64 位均放进 `venus-redroid-hw`；此前 SurfaceFlinger sphal `dlopen` 失败导致解码黑屏，修后 Gallery 播放 H.264 走 `c2.v4l2.avc.decoder`，V4L2Decoder 建立 25 个输出缓冲，截图见视频帧。
+- `venus-redroid-display.nix`：tty1 cage kiosk 运行 scrcpy；DSI-1 `1440x3200@120Hz`、FD660 GLES；`stmfts_spi` 触摸由 libinput 接管。屏蔽 `getty@tty1`/`autovt@tty1` 并限制 `getty.target.wants` 为串口 getty，避免 `colmena apply` 拉起 getty 打停 cage。
+- 时区设 `Asia/Shanghai`（`redroid.common.rc` + `venus-redroid-poststart`）；Android 默认 DNS `8.8.8.8` 在国内超时，`networking.nftables.tables.venus_redroid_dns` 将 `10.88.0.0/16` 的 53 端口 DNAT 到 `192.168.0.1`，并关闭 captive portal/private DNS。实测 Android `ping www.baidu.com` 解析并连通；本地屏幕/触摸由用户实机确认可用。

@@ -2,7 +2,7 @@
 
 小米 11（venus / SM8350）的 standalone NixOS，同时以 `nixosModules.venus` 供 nixos-config 的 fleet 主机使用。目标是系统跑通、WiFi 可用、串口可用、日志里不留异常。
 
-## 当前状态（2026-12-25，M26：scrcpy DMA-BUF + A14 lmkd pidfd 修复）
+## 当前状态（2026-12-25，M27：硬件解码 + 本地屏幕 + 时区/DNS）
 
 `fix/venus-codec2-a14` 已快进合入 `origin/main`（`0a9c311`），基于 `experiment/omnipha-upstream`：内核源
 `omnipha/linux-qualcomm-sm8350`（Linux 7.3.8，rev `57cdeee3146d2d67f95f132c4e6d30f9e89a5bc7`），
@@ -33,6 +33,7 @@ Iris OUTPUT 用 DMA-BUF，CAPTURE 仍用 MMAP。验证要同时看到 `FD660 RGB
 M26 的 `system/bin/lmkd` 用镜像同版 AOSP `android-14.0.0_r45` + 上游 `667fdbf`（Bug 352286227）。
 新内核的 pidfd 退出也会收到 EPOLLHUP；未修复的 lmkd 会误关 AMS 连接，最终可能出现
 `epoll_wait failed (errno=22)` 和 `LmkdConnection.write` watchdog。更新镜像前核对上游是否已修复。
+M27：`gralloc.gbm.so` 同时提供 64 位与 32 位（`vendor/lib64/hw`、`vendor/lib/hw`），给 YCbCr_420_888 导出 NV12（GR88 单缓冲）；不能依赖镜像 `libc++_shared.so`（原库 `std::__1` 与镜像 `std::__ndk1` ABI 冲突，SurfaceFlinger sphal `dlopen` 失败导致解码黑屏）。`libv4l2_codec2_components.so` 合入 V4L2 decoder 三个补丁后，Gallery 播放 H.264 走 `c2.v4l2.avc.decoder`。本地显示由 `venus-redroid-display.nix` 在 tty1 起 cage kiosk + scrcpy；必须屏蔽 `getty@tty1`/`autovt@tty1` 并把 `getty.target.wants` 只留 `serial-getty@ttyGS0`，否则 `colmena apply` 拉起 getty 会把 cage 打停。Android 默认 DNS 是框架硬编码 `8.8.8.8`，宿主用 `networking.nftables.tables.venus_redroid_dns` 把 `10.88.0.0/16` 到 `8.8.8.8:53` 的 UDP/TCP DNAT 到 `192.168.0.1:53`，poststart 关 `captive_portal_mode`/`private_dns_mode`；时区由 `redroid.common.rc` 和 poststart 设 `Asia/Shanghai`。
 正式部署检查两个文件均从同一个 `venus-redroid-hw` 挂载，不能把容器内热挂当成 fleet 更新。
 `/data` 顶层需保留 Android
 设置的 system:system 0771；宿主 tmpfiles 的 mode/user/group 用 `:` 前缀，只在创建时应用。

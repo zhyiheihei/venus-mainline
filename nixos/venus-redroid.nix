@@ -62,5 +62,36 @@ in
       after = lib.mkAfter [ "systemd-modules-load.service" ];
       requires = lib.mkAfter [ "systemd-modules-load.service" ];
     };
+    networking.nftables.tables.venus_redroid_dns = {
+      family = "ip";
+      content = ''
+        chain prerouting {
+          type nat hook prerouting priority dstnat; policy accept;
+          ip saddr 10.88.0.0/16 ip daddr 8.8.8.8 udp dport 53 dnat to 192.168.0.1:53
+          ip saddr 10.88.0.0/16 ip daddr 8.8.8.8 tcp dport 53 dnat to 192.168.0.1:53
+        }
+      '';
+    };
+    systemd.services.venus-redroid-poststart = {
+      after = [ "podman-redroid.service" ];
+      wants = [ "podman-redroid.service" ];
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = ''
+        for _ in $(seq 1 120); do
+          if [ "$(${pkgs.podman}/bin/podman exec redroid getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+            ${pkgs.podman}/bin/podman exec redroid settings put global auto_time_zone 0 || true
+            ${pkgs.podman}/bin/podman exec redroid settings put global captive_portal_mode 0 || true
+            ${pkgs.podman}/bin/podman exec redroid settings put global private_dns_mode off || true
+            ${pkgs.podman}/bin/podman exec redroid setprop persist.sys.timezone ${config.time.timeZone} || true
+            break
+          fi
+          sleep 2
+        done
+      '';
+    };
   };
 }

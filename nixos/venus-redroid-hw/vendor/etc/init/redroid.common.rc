@@ -73,6 +73,8 @@ on init
     # set dpi if missing
     setprop ro.sf.lcd_density 320
 
+    setprop persist.sys.timezone Asia/Shanghai
+
 
 on post-fs-data
     # fix for static IP, must after post-fs-data and before netd

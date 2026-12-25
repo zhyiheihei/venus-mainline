@@ -463,3 +463,12 @@ profile（readlink -f 含换行）`99778d4a878c56101ecf37c85377e690`、/proc/cmd
 - 镜像 UD2A.240505.001.W1 对应 AOSP android-14.0.0_r45。用 platform/system/memory/lmkd 的 `1b1b088c40eb66622b16b0453a91aae7dbe467cf`，原样回移 [667fdbf](https://android.googlesource.com/platform/system/memory/lmkd/+/667fdbfe923e5908de0ff9592db47cf768e3d6a8)，只改 lmkd.cpp 的 HUP 分派。按 Android.bp 的 lmkd、libstatslogc、liblmkd_utils 源文件和宏，clang/lld 21.1.8，arm64 API 34，链接同镜像系统库。产物 `nixos/venus-redroid-hw/system/bin/lmkd` SHA-256 `2aecdc15f09fec017842aa71a8645baaceb65b8450709203dba8716e20705882`，原版 `1ae7aea95dfebc4bbb258b6abf74d8b40f64c0e12dcdaa15d99ec27b5a5fe3f9`。
 - 同内核独立进程调用两版真实 mainloop（`regression.cpp`），子进程退出并 waitpid 后 pidfd 收到 0x11。判据是清除 pending、保留模拟控制连接；`result-stock` 为 `pending=6 connection=-1`，`result-fixed` 为 `pending=-1 connection=4`。没有在主 lmkd 上制造内存压力。
 - 主容器热挂后 `fixed-start` 中 `lmkd updated properties successfully`；epoll 等待上限 5 与注册数 5 一致。system_server PID 28671 保持不变。热测 `hot/video.mp4` 100 秒，5231 帧，PTS 严格递增，严格解码无错误。发生第二路投屏，首帧与操作前截屏 SSIM 0.851，不能据此判定首帧一致。
+
+## M27（2026-12-25）：硬件解码、本地屏幕、时区与 DNS
+
+| 项 | 值 |
+|---|---|
+| 假设 / 变量 | 视频黑屏因 gralloc 不支持 YCbCr_420_888 且 libc++ ABI 与镜像不兼容；SurfaceFlinger 无法导入解码输出 EGLImage |
+| 修复 | gralloc 增加 NV12/GR88 并脱离 STL；components.so 加 decoder 补丁；cage+scrcpy 本地显示；Android DNS NAT 到 192.168.0.1 |
+| 验证 | Gallery 播放 H.264 出现 `c2.v4l2.avc.decoder` 与 25 个输出缓冲；截图为视频帧；用户实测本地面板/触摸可用；`ping www.baidu.com` 成功；时区 CST；`getty@tty1`/`autovt@tty1` inactive，cage-tty1 active，串口 getty active |
+| 证据 | `~/.cache/ai-agent/venus-deploy/`、`~/.cache/ai-agent/gbm_gralloc-src/`、`~/.cache/ai-agent/venus-dma/src` |

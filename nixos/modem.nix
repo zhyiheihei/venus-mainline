@@ -141,6 +141,8 @@ in
         ${pkgs.util-linux}/bin/mount -t vfat -o ro,utf8,nosuid,nodev \
           /dev/disk/by-partlabel/modem_a /run/modem-fw
       ln -sfn /run/modem-fw/image/modem_pr ${runtimeFirmware}/modem_pr
+      mkdir -p /lib/firmware/qcom/sm8350
+      ln -sfn /run/modem-fw/image/modem_pr /lib/firmware/qcom/sm8350/modem_pr
     '';
   };
 

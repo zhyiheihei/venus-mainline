@@ -860,3 +860,12 @@ boot.img md5 `7b68412cf7b369df580aa8855192b87e`，运行中 FDT md5 `f56f0e7e708
 - `nixos/venus-redroid-a14.patch` 对应 dragon-waydroid/android_external_v4l2_codec2 的 `898ef31dbd70f37e2b6b233d57d0312228975225`。A14 头文件及容器系统库链接 common、components、plugin_store。补丁回放后源码与实测源树相同。板包仍分发编好的 Android 库，非 Nix 源码重建。
 - CPU 读 GBM、libyuv 转 NV12，按协商 stride 填入 MMAP；压缩输出经 MMAP 复制给 C2；帧率遵循 C2 设置。components md5 `d85502b175f858f5ff27b1fcc30bea20`。Nix 产物 `zawjmc2mdxfi7g6wzqd00ln4zrw98dp7-venus-redroid-hw` 的 25 个文件与设备 overlay 逐个 SHA-256 相同。
 - `~/.cache/ai-agent/venus-c2-1225/release/`：`logcat.txt` 08:14:29.202 `Created component [c2.v4l2.avc.encoder]`；`hal` 记录库映射与设备 fd。scrcpy 5.0.1 无窗口、无音频、未指定编码器，`swipe.mp4` 720×1280，2019 帧 / 59.394 秒，首帧对截屏 RGB SSIM 0.984。`moving/sr.mp4` 450 帧；另见同级 `repeat/` 重连 667 帧。三片均通过 ffmpeg -xerror 全片解码，未测 GUI 端延迟和音频。
+
+## M23（2026-12-25）：主容器切官方 A14 + 硬编落地
+
+- venus-mainline `0a9c311` 已推送 `origin/main`（快进，包含 7.3.8 内核、iris 补丁、A14 硬编与固定官方镜像）；nixos-config `2479a8e70` 仅更新 flake.lock 的 venus-mainline 到该 rev。
+- fleet 部署闭包 `53xgwjfa79cp2vgv9dgql3y91plj34rk-nixos-system-venus-27.05pre1143916.23bf3288d87f`；六件套 md5：kernel `b0f91c0b12216052d47c21c81c3dfef2`、运行中 FDT `f56f0e7e708b2b4be7ae7edf7a6d543a`、initrd `a8bb34095e4ceb930767aeb5c749bd34`、init `30e41e36c26d02b60573cb01b643cb50`、profile `cb70054c71025649fe125e301cf32344`、cmdline `09d7ea729bad22896ba8ef1be875ad94`。
+- 激活时 `venus-boot-sync` 把 boot_b/boot_a 从旧 0bc064 镜像恢复为 `7b68412cf7b369df580aa8855192b87e` 并逐个读回校验；`current-system` 切到 53xgw，`booted-system` 重启前仍为 9ik29（同 7.3.8 内核）。colmena 激活末尾因 `serial-getty@ttyGS0` 重启瞬间 SIGHUP 返回 4，但系统 `running`、serial getty 随后 active，profile 已切换。
+- 主容器 `redroid` 使用固定 digest `docker.io/redroid/redroid@sha256:d9ef29d08c5e7ff6d4771a9894d4df47725d9a733dc251c47bc40782cc86359a`（镜像 7eb65a01b9ef，autoupdate disabled），保留数据卷 `/nix/persistent/var/lib/redroid`；overlay 25 文件挂载自 `fyhsfkpdnwx7dqql06if8j23mqqjfxkv-venus-redroid-hw`，抽查 components/common/media_codecs_c2/plugin_store SHA-256 与仓库一致。
+- 主容器 `192.168.0.68:5555` 验证（`~/.cache/ai-agent/venus-main-verify/`）：`sys.boot_completed=1`、fingerprint 为官方 A14 arm64、`debug.stagefright.ccodec=4`、`ro.hardware.vulkan=freedreno`；默认 scrcpy 60 秒连续滑动 2027 帧 / 59.684 秒、重连 20 秒 737 帧、screenrecord 15 秒 548 帧；PTS 严格递增、最大间隔 250 ms、ffmpeg -xerror 全片解码 rc=0；首帧对 Settings 截屏 SSIM All `0.997991`（R/G/B 0.997985/0.998072/0.997915）；logcat `Created component [c2.v4l2.avc.encoder]`，无 503 framerate 错误。
+- 清理测试现场：删除 `redroid-clean` 容器、`/nix/persistent/clean-overlay` 与 `/nix/persistent/var/lib/redroid-clean-test`；主容器保持运行。待用户批准后重启验证 `booted-system=53xgw` 与主容器持久化。

@@ -9,8 +9,8 @@
 本仓库只保留 NixOS 适配。fleet 部署闭包 `53xgwjfa79cp2vgv9dgql3y91plj34rk-nixos-system-venus-27.05pre1143916.23bf3288d87f`
 （nixos-config `2479a8e70`，lock 指向 venus-mainline `0a9c311`），boot.img md5
 `7b68412cf7b369df580aa8855192b87e`（已套 0003/0004/0005 iris non-pixel 补丁），boot_a/boot_b 已从旧的
-0bc064 镜像恢复为该镜像；首次部署后 `current-system` 已是 53xgw，`booted-system` 在重启前仍是
-`9ik29swx8kf7m8gna59ab0lvc78kzfv4-…`（同 7.3.8 内核，未重启）。`/nix` 整盘 229G，另有 6 GiB 加密 swap `sda29`（M9）。
+0bc064 镜像恢复为该镜像；重启后 `booted-system=current-system=53xgwjfa79cp2vgv9dgql3y91plj34rk-nixos-system-venus-27.05pre1143916.23bf3288d87f`，7.3.8 内核，主容器逐项复验通过。
+`/nix` 整盘 229G，另有 6 GiB 加密 swap `sda29`（M9）。
 
 能力（实测）：WiFi、面板 + `stmfts_spi` 触摸、Adreno 660（Turnip Vulkan ICD 已暴露给 reDroid）、
 modem、ADSP/SLPI remoteproc、音频 + UCM2（`card 0 [X11]`）、蓝牙（public-addr 上电）、GNSS（qmicli standalone）、

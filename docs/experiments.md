@@ -430,5 +430,5 @@ profile（readlink -f 含换行）`99778d4a878c56101ecf37c85377e690`、/proc/cmd
 | 假设 / 变量 | 把已验证分支合入 `origin/main` 并让 nixos-config lock 指向它，fleet 部署后主容器即可用固定官方 A14 + 硬编，且 boot 槽恢复 7.3.8 |
 | 闭包 / 镜像 | `53xgwjfa79cp2vgv9dgql3y91plj34rk-nixos-system-venus-27.05pre1143916.23bf3288d87f`；boot.img `7b68412c…`（与 booted 同源） |
 | 验证 | boot_a/boot_b 均读回 `7b68412c…`；current-system=53xgw；主容器 props `boot_completed=1`、fingerprint 官方 A14、`ccodec=4`、freedreno；默认 scrcpy 60s 2027 帧严格递增全解码，首帧 SSIM 0.997991；重连 20s 737 帧；screenrecord 15s 548 帧；logcat `Created component [c2.v4l2.avc.encoder]` |
-| 结论 | 主容器已落地；`serial-getty@ttyGS0` 激活瞬间 SIGHUP 使 colmena 返 4，但系统 running，待重启复验 booted=53xgw |
+| 结论 | 主容器已落地；`serial-getty@ttyGS0` 激活瞬间 SIGHUP 使 colmena 返 4，但系统 running；重启后 booted=current=53xgw，主容器 20 秒 686 帧复验通过 |
 | 证据 | `~/.cache/ai-agent/venus-main-verify/`、`~/.cache/ai-agent/colmena-apply.log`、`~/.cache/ai-agent/cleanup-test.log` |

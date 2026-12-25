@@ -2,7 +2,7 @@
 
 小米 11（venus / SM8350）的 standalone NixOS，同时以 `nixosModules.venus` 供 nixos-config 的 fleet 主机使用。目标是系统跑通、WiFi 可用、串口可用、日志里不留异常。
 
-## 当前状态（2026-12-25，里程碑 M23：主容器切官方 A14 + 硬编落地）
+## 当前状态（2026-12-25，里程碑 M25：主容器 scrcpy 原始帧走 DMA-BUF）
 
 `fix/venus-codec2-a14` 已快进合入 `origin/main`（`0a9c311`），基于 `experiment/omnipha-upstream`：内核源
 `omnipha/linux-qualcomm-sm8350`（Linux 7.3.8，rev `57cdeee3146d2d67f95f132c4e6d30f9e89a5bc7`），
@@ -27,6 +27,11 @@ reDroid（M23，主容器）：固定官方 `redroid/redroid@sha256:d9ef29d08c5e
 （设 1 会让 AOSP 把 c2.android 排 1、vendor avc encoder 排 UINT32_MAX；4 与 RK3588 一致）。
 保留 `fake_battery=1`、显式 `ro.hardware.vulkan=freedreno`、`entrypoint=/system/bin/init` + `second_stage` 和 `/run`/`/dev/socket` tmpfs（podman 下必需）。
 `nixos/venus-redroid-a14.patch` 基于 `dragon-waydroid/android_external_v4l2_codec2` 的 `898ef31`。
+M25 新增 `DmaInput`（libEGL、libGLESv3、GL_EXT_memory_object_fd）：FD660 转 RGBA → NV12，
+Iris OUTPUT 用 DMA-BUF，CAPTURE 仍用 MMAP。验证要同时看到 `FD660 RGBA -> NV12 DMA-BUF`
+和 `/dev/video1` 的 OUTPUT QBUF `V4L2_MEMORY_DMABUF`，不能只看编码器名。
+主容器已热挂 M25 库，fleet 尚未更新，重建容器会丢掉热挂。`/data` 顶层需保留 Android
+设置的 system:system 0771；宿主 tmpfiles 的 mode/user/group 用 `:` 前缀，只在创建时应用。
 不要混用 A13 框架库或加 LD_PRELOAD。更新镜像时核对 A14 ABI，实测滑动录屏、PTS、首尾帧和全片解码；
 只看 `--list-encoders` 和 scrcpy 退出码不够。测试通道为本机 adb `-P 5039 -s 127.0.0.1:15558` → 设备 `127.0.0.1:5558`。
 验证入口：主容器 `adb -P 5039 -s 192.168.0.68:5555`（不要干扰 `127.0.0.1:15558` 等其它会话）。

@@ -72,17 +72,278 @@ index 661a5d8..ebec66b 100644
  }
 
 diff --git a/components/Android.bp b/components/Android.bp
-index 5bee73b..2f888ca 100644
+index 5bee73b..bf09063 100644
 --- a/components/Android.bp
 +++ b/components/Android.bp
-@@ -48,6 +48,7 @@ cc_library {
+@@ -24,6 +24,7 @@ cc_library {
+         "V4L2DecodeComponent.cpp",
+         "V4L2DecodeInterface.cpp",
+         "V4L2Encoder.cpp",
++        "DmaInput.cpp",
+         "V4L2EncodeComponent.cpp",
+         "V4L2EncodeInterface.cpp",
+         "VideoDecoder.cpp",
+@@ -48,6 +49,9 @@ cc_library {
          "libstagefright_foundation",
          "libui",
          "libv4l2_codec2_common",
++        "libEGL",
++        "libGLESv3",
 +        "libyuv",
      ],
 
      cflags: [
+diff --git a/components/DmaInput.cpp b/components/DmaInput.cpp
+new file mode 100644
+index 0000000..c0f412f
+--- /dev/null
++++ b/components/DmaInput.cpp
+@@ -0,0 +1,201 @@
++#define LOG_TAG "DmaInput"
++#define EGL_EGLEXT_PROTOTYPES
++#include "DmaInput.h"
++#include <EGL/eglext.h>
++#include <fcntl.h>
++#include <libyuv.h>
++#include <linux/dma-buf.h>
++#include <linux/dma-heap.h>
++#include <log/log.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <unistd.h>
++
++namespace android {
++namespace {
++constexpr const char* shader = R"(#version 310 es
++layout(local_size_x=16, local_size_y=8) in;
++layout(binding=0) uniform highp sampler2D rgba;
++layout(std430, binding=1) writeonly buffer Output { uint nv12[]; };
++uniform ivec4 layoutInfo;
++const vec3 luma = vec3(66,129,25) / 256.;
++const vec3 cb = vec3(-38,-74,112) / 256.;
++const vec3 cr = vec3(112,-94,-18) / 256.;
++vec3 pixel(ivec2 p) {
++    return texelFetch(rgba, ivec2(min(p.x, layoutInfo.x-1), p.y), 0).rgb;
++}
++void main() {
++    ivec2 p = ivec2(gl_GlobalInvocationID.xy) * ivec2(4,2);
++    if (any(greaterThanEqual(p, layoutInfo.xy))) return;
++    vec3 a = pixel(p), b = pixel(p+ivec2(1,0));
++    vec3 c = pixel(p+ivec2(2,0)), d = pixel(p+ivec2(3,0));
++    vec3 e = pixel(p+ivec2(0,1)), f = pixel(p+ivec2(1,1));
++    vec3 g = pixel(p+ivec2(2,1)), h = pixel(p+ivec2(3,1));
++    int y = p.y * layoutInfo.z + p.x/4;
++    nv12[y] = packUnorm4x8(luma * mat4x3(a,b,c,d) + 16./255.);
++    nv12[y+layoutInfo.z] = packUnorm4x8(luma * mat4x3(e,f,g,h) + 16./255.);
++    vec3 left = .25 * (a+b+e+f), right = .25 * (c+d+g+h);
++    int uv = layoutInfo.w + (p.y/2) * layoutInfo.z + p.x/4;
++    nv12[uv] = packUnorm4x8(vec4(dot(left,cb),dot(left,cr),dot(right,cb),dot(right,cr)) + 128./255.);
++}
++)";
++
++template<class T> T proc(const char* name) {
++    return reinterpret_cast<T>(eglGetProcAddress(name));
++}
++}
++
++DmaInput::DmaInput(size_t count, ui::Size size, size_t stride, size_t uv, size_t length)
++      : slots(count), size(size), stride(stride), uv(uv), length(length) {
++    ALOGI("NV12 %dx%d stride=%zu uv=%zu size=%zu slots=%zu", size.width, size.height,
++          stride, uv, length, count);
++    if (size.width <= 0 || size.height <= 0 || ((size.width | size.height) & 1) ||
++        stride < unsigned(size.width) || stride > INT32_MAX || ((stride | uv) & 3) ||
++        uv < stride * size.height || uv > length || stride * (size.height / 2) > length - uv) return;
++    heap.reset(open("/dev/dma_heap/system", O_RDONLY | O_CLOEXEC));
++    if (!valid()) ALOGE("open dma_heap: %s", strerror(errno));
++}
++
++DmaInput::~DmaInput() {
++    if (context != EGL_NO_CONTEXT) {
++        eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++        eglDestroyContext(display, context);
++    }
++    if (display != EGL_NO_DISPLAY) eglTerminate(display);
++}
++
++bool DmaInput::initGpu() {
++    display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
++    if (!eglInitialize(display, nullptr, nullptr)) return false;
++    const EGLint attrs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
++    context = eglCreateContext(display, EGL_NO_CONFIG_KHR, EGL_NO_CONTEXT, attrs);
++    if (context == EGL_NO_CONTEXT ||
++        !eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context)) return false;
++    imageTarget = proc<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>("glEGLImageTargetTexture2DOES");
++    if (!imageTarget) return false;
++    GLuint cs = glCreateShader(GL_COMPUTE_SHADER);
++    glShaderSource(cs, 1, &shader, nullptr);
++    glCompileShader(cs);
++    GLint ok = 0;
++    char error[1024] = {};
++    glGetShaderiv(cs, GL_COMPILE_STATUS, &ok);
++    if (!ok) {
++        glGetShaderInfoLog(cs, sizeof(error), nullptr, error);
++        ALOGE("compute: %s", error);
++        return false;
++    }
++    program = glCreateProgram();
++    glAttachShader(program, cs);
++    glDeleteShader(cs);
++    glLinkProgram(program);
++    glGetProgramiv(program, GL_LINK_STATUS, &ok);
++    if (!ok) {
++        glGetProgramInfoLog(program, sizeof(error), nullptr, error);
++        ALOGE("link: %s", error);
++        return false;
++    }
++    glUseProgram(program);
++    glUniform4i(glGetUniformLocation(program, "layoutInfo"), size.width, size.height, stride/4, uv/4);
++    glGenTextures(1, &texture);
++    glBindTexture(GL_TEXTURE_2D, texture);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++    ALOGI("%s RGBA -> NV12 DMA-BUF", glGetString(GL_RENDERER));
++    return glGetError() == GL_NO_ERROR;
++}
++
++bool DmaInput::importBuffer(Slot& dst) {
++    auto create = proc<PFNGLCREATEMEMORYOBJECTSEXTPROC>("glCreateMemoryObjectsEXT");
++    auto import = proc<PFNGLIMPORTMEMORYFDEXTPROC>("glImportMemoryFdEXT");
++    auto storage = proc<PFNGLBUFFERSTORAGEMEMEXTPROC>("glBufferStorageMemEXT");
++    auto destroy = proc<PFNGLDELETEMEMORYOBJECTSEXTPROC>("glDeleteMemoryObjectsEXT");
++    if (!create || !import || !storage || !destroy) return false;
++    int fd = fcntl(dst.fd.get(), F_DUPFD_CLOEXEC, 0);
++    if (fd < 0) return false;
++    GLuint memory = 0;
++    create(1, &memory);
++    import(memory, length, GL_HANDLE_TYPE_OPAQUE_FD_EXT, fd);
++    glGenBuffers(1, &dst.buffer);
++    glBindBuffer(GL_SHADER_STORAGE_BUFFER, dst.buffer);
++    storage(GL_SHADER_STORAGE_BUFFER, length, memory, 0);
++    destroy(1, &memory);
++    return glGetError() == GL_NO_ERROR;
++}
++
++int DmaInput::convert(size_t slot, GraphicBuffer& src) {
++    auto& dst = slots[slot];
++    if (!dst.fd.is_valid()) {
++        dma_heap_allocation_data alloc = {};
++        alloc.len = length;
++        alloc.fd_flags = O_RDWR | O_CLOEXEC;
++        if (ioctl(heap.get(), DMA_HEAP_IOCTL_ALLOC, &alloc) != 0) {
++            ALOGE("DMA_HEAP_IOCTL_ALLOC: %s", strerror(errno));
++            return -1;
++        }
++        dst.fd.reset(alloc.fd);
++    }
++    const int format = src.getPixelFormat();
++    if (format != HAL_PIXEL_FORMAT_RGBA_8888 && format != HAL_PIXEL_FORMAT_RGBX_8888) {
++        return convertYuv(dst.fd.get(), src) ? dst.fd.get() : -1;
++    }
++    if (!program && !initGpu()) {
++        ALOGE("initGpu EGL %#x", eglGetError());
++        return -1;
++    }
++    if (!dst.buffer && !importBuffer(dst)) {
++        ALOGE("DMA-BUF import failed");
++        return -1;
++    }
++    const EGLint attrs[] = {EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
++    EGLImageKHR image = eglCreateImageKHR(display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID,
++            src.getNativeBuffer(), attrs);
++    if (image == EGL_NO_IMAGE_KHR) {
++        ALOGE("import gralloc EGL %#x", eglGetError());
++        return -1;
++    }
++    imageTarget(GL_TEXTURE_2D, image);
++    eglDestroyImageKHR(display, image);
++    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, dst.buffer);
++    glDispatchCompute((size.width + 63) / 64, (size.height + 15) / 16, 1);
++    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
++    glFinish();
++    GLenum err = glGetError();
++    if (err != GL_NO_ERROR) ALOGE("convert GL %#x", err);
++    return err == GL_NO_ERROR ? dst.fd.get() : -1;
++}
++
++bool DmaInput::convertYuv(int fd, GraphicBuffer& src) {
++    android_ycbcr layout = {};
++    if (src.lockYCbCr(GRALLOC_USAGE_SW_READ_OFTEN, &layout) != OK) return false;
++    auto sy = static_cast<const uint8_t*>(layout.y);
++    auto u = static_cast<const uint8_t*>(layout.cb);
++    auto v = static_cast<const uint8_t*>(layout.cr);
++    const int w = size.width, h = size.height;
++    int result = -1;
++    auto y = static_cast<uint8_t*>(mmap(nullptr, length, PROT_WRITE, MAP_SHARED, fd, 0));
++    if (y != MAP_FAILED) {
++        dma_buf_sync sync = {DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE};
++        if (ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync) == 0) {
++            if (sy && u && v && layout.ystride >= unsigned(w) && layout.cstride >= unsigned(w / 2)) {
++                if (layout.chroma_step == 1) {
++                    result = libyuv::I420ToNV12(sy, layout.ystride, u, layout.cstride, v,
++                            layout.cstride, y, stride, y + uv, stride, w, h);
++                } else if (layout.chroma_step == 2 && layout.cstride >= unsigned(w)) {
++                    if (u + 1 == v) {
++                        result = libyuv::NV12Copy(sy, layout.ystride, u, layout.cstride, y, stride,
++                                y + uv, stride, w, h);
++                    } else if (v + 1 == u) {
++                        result = libyuv::NV21ToNV12(sy, layout.ystride, v, layout.cstride, y, stride,
++                                y + uv, stride, w, h);
++                    }
++                }
++            }
++            sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
++            if (ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync) != 0) result = -1;
++        }
++        munmap(y, length);
++    }
++    return src.unlock() == OK && result == 0;
++}
++
++}
+diff --git a/components/DmaInput.h b/components/DmaInput.h
+new file mode 100644
+index 0000000..a7809a2
+--- /dev/null
++++ b/components/DmaInput.h
+@@ -0,0 +1,38 @@
++#pragma once
++
++#include <EGL/egl.h>
++#include <GLES3/gl31.h>
++#include <GLES2/gl2ext.h>
++#include <base/files/scoped_file.h>
++#include <ui/GraphicBuffer.h>
++#include <ui/Size.h>
++#include <vector>
++
++namespace android {
++
++class DmaInput {
++public:
++    DmaInput(size_t count, ui::Size size, size_t stride, size_t uv, size_t length);
++    ~DmaInput();
++    bool valid() const { return heap.is_valid(); }
++    int convert(size_t slot, GraphicBuffer& src);
++
++private:
++    struct Slot {
++        ::base::ScopedFD fd;
++        GLuint buffer = 0;
++    };
++    std::vector<Slot> slots;
++    ui::Size size;
++    size_t stride, uv, length;
++    ::base::ScopedFD heap;
++    EGLDisplay display = EGL_NO_DISPLAY;
++    EGLContext context = EGL_NO_CONTEXT;
++    GLuint program = 0, texture = 0;
++    PFNGLEGLIMAGETARGETTEXTURE2DOESPROC imageTarget = nullptr;
++    bool initGpu();
++    bool importBuffer(Slot& dst);
++    bool convertYuv(int fd, GraphicBuffer& src);
++};
++
++}
 diff --git a/components/V4L2ComponentFactory.cpp b/components/V4L2ComponentFactory.cpp
 index a3f8837..18cd681 100644
 --- a/components/V4L2ComponentFactory.cpp
@@ -108,18 +369,10 @@ index a3f8837..18cd681 100644
      for (auto c : kAllCodecs) {
          delayCount = std::max(delayCount, V4L2DecodeInterface::getOutputDelay(c));
 diff --git a/components/V4L2EncodeComponent.cpp b/components/V4L2EncodeComponent.cpp
-index b266a6e..666b270 100644
+index b266a6e..f9bd73b 100644
 --- a/components/V4L2EncodeComponent.cpp
 +++ b/components/V4L2EncodeComponent.cpp
-@@ -8,6 +8,7 @@
- #include <v4l2_codec2/components/V4L2EncodeComponent.h>
-
- #include <inttypes.h>
-+#include <libyuv.h>
-
- #include <algorithm>
- #include <utility>
-@@ -26,7 +27,6 @@
+@@ -26,7 +26,6 @@
 
  #include <v4l2_codec2/common/Common.h>
  #include <v4l2_codec2/common/EncodeHelpers.h>
@@ -127,7 +380,7 @@ index b266a6e..666b270 100644
  #include <v4l2_codec2/common/VideoPixelFormat.h>
  #include <v4l2_codec2/components/BitstreamBuffer.h>
  #include <v4l2_codec2/components/V4L2EncodeInterface.h>
-@@ -38,155 +38,69 @@ namespace android {
+@@ -38,155 +37,33 @@ namespace android {
 
  namespace {
 
@@ -155,42 +408,7 @@ index b266a6e..666b270 100644
 -        if (idMap == nullptr) {
 -            ALOGE("Unable to parse RGBX_8888 from IMPLEMENTATION_DEFINED");
 -            return std::nullopt;
-+std::unique_ptr<VideoEncoder::InputFrame> CreateInputFrame(
-+        const C2ConstGraphicBlock& block, const ui::Size& visible, std::vector<uint8_t>& rgba,
-+        uint64_t index, int64_t timestamp) {
-+    uint32_t width, height, format, stride, slot, generation;
-+    uint64_t usage, id;
-+    if (!block.handle()) return nullptr;
-+    _UnwrapNativeCodec2GrallocMetadata(block.handle(), &width, &height, &format, &usage,
-+                                       &stride, &generation, &id, &slot);
-+    const int w = visible.width;
-+    const int h = visible.height;
-+    const auto crop = block.crop();
-+    if (w <= 0 || h <= 0 || (w | h) & 1 || crop.left || crop.top ||
-+        crop.width < unsigned(w) || crop.height < unsigned(h) || width < unsigned(w) ||
-+        height < unsigned(h)) return nullptr;
-+
-+    native_handle_t* handle = UnwrapNativeCodec2GrallocHandle(block.handle());
-+    if (!handle) return nullptr;
-+    sp<GraphicBuffer> gb = new GraphicBuffer(handle, GraphicBuffer::CLONE_HANDLE, width, height,
-+                                              format, 1, usage, stride);
-+    native_handle_delete(handle);
-+    if (gb->initCheck() != OK) return nullptr;
-+
-+    const size_t area = static_cast<size_t>(w) * h;
-+    std::vector<uint8_t> nv12(area * 3 / 2);
-+    uint8_t* y = nv12.data();
-+    uint8_t* uv = y + area;
-+    int result = -1;
-+    if (format == HAL_PIXEL_FORMAT_RGBA_8888 || format == HAL_PIXEL_FORMAT_RGBX_8888) {
-+        if (gb->getStride() < unsigned(w) || gb->getStride() > INT32_MAX / 4) return nullptr;
-+        rgba.resize(area * 4);
-+        void* pixels = nullptr;
-+        if (gb->lock(GRALLOC_USAGE_SW_READ_OFTEN, &pixels, nullptr, nullptr) != OK) return nullptr;
-+        if (pixels) {
-+            libyuv::CopyPlane(static_cast<const uint8_t*>(pixels), gb->getStride() * 4,
-+                              rgba.data(), w * 4, w * 4, h);
-         }
+-        }
 -        layout.type = C2PlanarLayout::TYPE_RGB;
 -        // These parameters would be used in TYPE_GRB case below.
 -        layout.numPlanes = 3;   // same value as in C2AllocationGralloc::map()
@@ -239,26 +457,7 @@ index b266a6e..666b270 100644
 -            *format = VideoPixelFormat::I420;
 -        } else {
 -            *format = VideoPixelFormat::NV21;
-+        if (gb->unlock() != OK || !pixels) return nullptr;
-+        result = libyuv::ABGRToNV12(rgba.data(), w * 4, y, w, uv, w, w, h);
-+    } else {
-+        android_ycbcr layout = {};
-+        if (gb->lockYCbCr(GRALLOC_USAGE_SW_READ_OFTEN, &layout) != OK) return nullptr;
-+        auto sy = static_cast<const uint8_t*>(layout.y);
-+        auto u = static_cast<const uint8_t*>(layout.cb);
-+        auto v = static_cast<const uint8_t*>(layout.cr);
-+        if (sy && u && v && layout.ystride >= unsigned(w) && layout.cstride >= unsigned(w / 2)) {
-+            if (layout.chroma_step == 1) {
-+                result = libyuv::I420ToNV12(sy, layout.ystride, u, layout.cstride, v,
-+                                           layout.cstride, y, w, uv, w, w, h);
-+            } else if (layout.chroma_step == 2 && layout.cstride >= unsigned(w)) {
-+                if (u + 1 == v) {
-+                    result = libyuv::NV12Copy(sy, layout.ystride, u, layout.cstride, y, w, uv, w, w, h);
-+                } else if (v + 1 == u) {
-+                    result = libyuv::NV21ToNV12(sy, layout.ystride, v, layout.cstride, y, w, uv, w, w, h);
-+                }
-+            }
-         }
+-        }
 -        break;
 -    }
 -    case C2PlanarLayout::TYPE_RGB: {
@@ -324,8 +523,7 @@ index b266a6e..666b270 100644
 -    if (!planes) {
 -        ALOGE("Failed to get input block's layout");
 -        return nullptr;
-+        if (gb->unlock() != OK) return nullptr;
-     }
+-    }
 -
 -    std::vector<int> fds;
 -    const C2Handle* const handle = block.handle();
@@ -335,12 +533,34 @@ index b266a6e..666b270 100644
 -
 -    return std::make_unique<V4L2Encoder::InputFrame>(std::move(fds), std::move(planes.value()),
 -                                                     format, index, timestamp);
-+    if (result != 0) return nullptr;
-+    return std::make_unique<VideoEncoder::InputFrame>(std::move(nv12), index, timestamp);
++std::unique_ptr<VideoEncoder::InputFrame> CreateInputFrame(
++        const C2ConstGraphicBlock& block, const ui::Size& visible,
++        uint64_t index, int64_t timestamp) {
++    uint32_t width, height, format, stride, slot, generation;
++    uint64_t usage, id;
++    if (!block.handle()) return nullptr;
++    _UnwrapNativeCodec2GrallocMetadata(block.handle(), &width, &height, &format, &usage,
++                                       &stride, &generation, &id, &slot);
++    const int w = visible.width;
++    const int h = visible.height;
++    const auto crop = block.crop();
++    if (w <= 0 || h <= 0 || (w | h) & 1 || crop.left || crop.top ||
++        crop.width < unsigned(w) || crop.height < unsigned(h) || width < unsigned(w) ||
++        height < unsigned(h)) return nullptr;
++
++    native_handle_t* handle = UnwrapNativeCodec2GrallocHandle(block.handle());
++    if (!handle) return nullptr;
++    sp<GraphicBuffer> gb = new GraphicBuffer(handle, GraphicBuffer::CLONE_HANDLE, width, height,
++                                              format, 1, usage, stride);
++    native_handle_delete(handle);
++    if (gb->initCheck() != OK) return nullptr;
++
++    if (block.fence().wait(1000000000) != C2_OK) return nullptr;
++    return std::make_unique<VideoEncoder::InputFrame>(std::move(gb), index, timestamp);
  }
 
  // Check whether the specified |profile| is an H.264 profile.
-@@ -396,7 +310,7 @@ c2_status_t V4L2EncodeComponent::flush_sm(flush_mode_t mode,
+@@ -396,7 +273,7 @@ c2_status_t V4L2EncodeComponent::flush_sm(flush_mode_t mode,
      // can't be immediately discarded using onWorkDone() later.
      ::base::WaitableEvent done;
      mEncoderTaskRunner->PostTask(FROM_HERE, ::base::BindOnce(&V4L2EncodeComponent::flushTask,
@@ -349,17 +569,16 @@ index b266a6e..666b270 100644
      done.Wait();
 
      return C2_OK;
-@@ -451,8 +365,7 @@ void V4L2EncodeComponent::stopTask(::base::WaitableEvent* done) {
+@@ -451,8 +328,6 @@ void V4L2EncodeComponent::stopTask(::base::WaitableEvent* done) {
      // Flushing the encoder will abort all pending work.
      flush();
 
 -    mInputFormatConverter.reset();
 -
-+    mRgba.clear();
      mEncoder.reset();
      mOutputBlockPool.reset();
 
-@@ -496,54 +409,9 @@ void V4L2EncodeComponent::queueTask(std::unique_ptr<C2Work> work) {
+@@ -496,54 +371,9 @@ void V4L2EncodeComponent::queueTask(std::unique_ptr<C2Work> work) {
          return;
      }
 
@@ -414,7 +633,7 @@ index b266a6e..666b270 100644
          if (!encode(inputBlock, index, timestamp)) {
              return;
          }
-@@ -559,15 +427,6 @@ void V4L2EncodeComponent::drainTask(drain_mode_t /*drainMode*/) {
+@@ -559,15 +389,6 @@ void V4L2EncodeComponent::drainTask(drain_mode_t /*drainMode*/) {
      ALOGV("%s()", __func__);
      ALOG_ASSERT(mEncoderTaskRunner->RunsTasksInCurrentSequence());
 
@@ -430,7 +649,7 @@ index b266a6e..666b270 100644
      // Mark the last item in the output work queue as EOS, so we will only report it as finished
      // after draining has completed.
      if (!mWorkQueue.empty()) {
-@@ -618,20 +477,8 @@ void V4L2EncodeComponent::onDrainDone(bool success) {
+@@ -618,20 +439,8 @@ void V4L2EncodeComponent::onDrainDone(bool success) {
      mWorkQueue.pop_front();
  }
 
@@ -452,7 +671,7 @@ index b266a6e..666b270 100644
      done->Signal();
 
      flush();
-@@ -649,11 +496,8 @@ void V4L2EncodeComponent::setListenerTask(const std::shared_ptr<Listener>& liste
+@@ -649,11 +458,8 @@ void V4L2EncodeComponent::setListenerTask(const std::shared_ptr<Listener>& liste
  bool V4L2EncodeComponent::initializeEncoder() {
      ALOGV("%s()", __func__);
      ALOG_ASSERT(mEncoderTaskRunner->RunsTasksInCurrentSequence());
@@ -464,7 +683,7 @@ index b266a6e..666b270 100644
      // Get the requested profile and level.
      C2Config::profile_t outputProfile = mInterface->getOutputProfile();
 
-@@ -665,15 +509,7 @@ bool V4L2EncodeComponent::initializeEncoder() {
+@@ -665,15 +471,7 @@ bool V4L2EncodeComponent::initializeEncoder() {
          h264Level = c2LevelToV4L2Level(mInterface->getOutputLevel());
      }
 
@@ -481,7 +700,7 @@ index b266a6e..666b270 100644
 
      // Get the requested bitrate mode and bitrate. The C2 framework doesn't offer a parameter to
      // configure the peak bitrate, so we use a multiple of the target bitrate.
-@@ -687,7 +523,7 @@ bool V4L2EncodeComponent::initializeEncoder() {
+@@ -687,7 +485,7 @@ bool V4L2EncodeComponent::initializeEncoder() {
      mBitrate = mInterface->getBitrate();
 
      mEncoder = V4L2Encoder::create(
@@ -490,7 +709,7 @@ index b266a6e..666b270 100644
              mInterface->getKeyFramePeriod(), mBitrateMode, mBitrate,
              mBitrate * kPeakBitrateMultiplier,
              ::base::BindRepeating(&V4L2EncodeComponent::fetchOutputBlock, mWeakThis),
-@@ -701,17 +537,6 @@ bool V4L2EncodeComponent::initializeEncoder() {
+@@ -701,17 +499,6 @@ bool V4L2EncodeComponent::initializeEncoder() {
          return false;
      }
 
@@ -508,7 +727,7 @@ index b266a6e..666b270 100644
      return true;
  }
 
-@@ -785,24 +610,11 @@ bool V4L2EncodeComponent::encode(C2ConstGraphicBlock block, uint64_t index, int6
+@@ -785,24 +572,11 @@ bool V4L2EncodeComponent::encode(C2ConstGraphicBlock block, uint64_t index, int6
      ALOGV("Encoding input block (index: %" PRIu64 ", timestamp: %" PRId64 ", size: %dx%d)", index,
            timestamp, block.width(), block.height());
 
@@ -530,11 +749,11 @@ index b266a6e..666b270 100644
 
      // Create an input frame from the graphic block.
 -    std::unique_ptr<V4L2Encoder::InputFrame> frame = CreateInputFrame(block, index, timestamp);
-+    auto frame = CreateInputFrame(block, mEncoder->visibleSize(), mRgba, index, timestamp);
++    auto frame = CreateInputFrame(block, mEncoder->visibleSize(), index, timestamp);
      if (!frame) {
          ALOGE("Failed to create video frame from input block (index: %" PRIu64
                ", timestamp: %" PRId64 ")",
-@@ -826,19 +638,8 @@ void V4L2EncodeComponent::flush() {
+@@ -826,19 +600,8 @@ void V4L2EncodeComponent::flush() {
 
      // Report all queued work items as aborted.
      std::list<std::unique_ptr<C2Work>> abortedWorkItems;
@@ -554,7 +773,7 @@ index b266a6e..666b270 100644
          work->result = C2_NOT_FOUND;
          work->input.buffers.clear();
          abortedWorkItems.push_back(std::move(work));
-@@ -855,12 +656,13 @@ void V4L2EncodeComponent::fetchOutputBlock(uint32_t size,
+@@ -855,12 +618,13 @@ void V4L2EncodeComponent::fetchOutputBlock(uint32_t size,
      std::shared_ptr<C2LinearBlock> block;
      c2_status_t status = mOutputBlockPool->fetchLinearBlock(
              size,
@@ -569,7 +788,7 @@ index b266a6e..666b270 100644
      }
 
      *buffer = std::make_unique<BitstreamBuffer>(std::move(block), 0, size);
-@@ -884,21 +686,6 @@ void V4L2EncodeComponent::onInputBufferDone(uint64_t index) {
+@@ -884,21 +648,6 @@ void V4L2EncodeComponent::onInputBufferDone(uint64_t index) {
      LOG_ASSERT(!work->input.buffers.empty());
      work->input.buffers.front().reset();
 
@@ -591,7 +810,7 @@ index b266a6e..666b270 100644
      // Return all completed work items. The work item might have been waiting for it's input buffer
      // to be returned, in which case we can report it as completed now. As input buffers are not
      // necessarily returned in order we might be able to return multiple ready work items now.
-@@ -925,7 +712,8 @@ void V4L2EncodeComponent::onOutputBufferDone(size_t dataSize, int64_t timestamp,
+@@ -925,7 +674,8 @@ void V4L2EncodeComponent::onOutputBufferDone(size_t dataSize, int64_t timestamp,
          ALOGV("No CSD submitted yet, extracting CSD");
          std::unique_ptr<C2StreamInitDataInfo::output> csd;
          C2ReadView view = constBlock.map().get();
@@ -602,7 +821,7 @@ index b266a6e..666b270 100644
              reportError(C2_CORRUPTED);
              return;
 diff --git a/components/V4L2EncodeInterface.cpp b/components/V4L2EncodeInterface.cpp
-index 03d8c37..c012c28 100644
+index 03d8c37..be7268c 100644
 --- a/components/V4L2EncodeInterface.cpp
 +++ b/components/V4L2EncodeInterface.cpp
 @@ -382,17 +382,10 @@ void V4L2EncodeInterface::Initialize(const C2String& name) {
@@ -622,20 +841,20 @@ index 03d8c37..c012c28 100644
 -    //                     .build());
 +    addParameter(DefineParam(mInputMemoryUsage, C2_PARAMKEY_INPUT_STREAM_USAGE)
 +                         .withConstValue(new C2StreamUsageTuning::input(
-+                                 0u, static_cast<uint64_t>(C2MemoryUsage::CPU_READ)))
++                                 0u, static_cast<uint64_t>(BufferUsage::GPU_TEXTURE)))
 +                         .build());
 
      addParameter(
              DefineParam(mOutputFormat, C2_PARAMKEY_OUTPUT_STREAM_BUFFER_TYPE)
 diff --git a/components/V4L2Encoder.cpp b/components/V4L2Encoder.cpp
-index d38767b..86062b0 100644
+index d38767b..54131ce 100644
 --- a/components/V4L2Encoder.cpp
 +++ b/components/V4L2Encoder.cpp
 @@ -8,6 +8,7 @@
  #include <v4l2_codec2/components/V4L2Encoder.h>
 
  #include <stdint.h>
-+#include <libyuv.h>
++#include "DmaInput.h"
  #include <optional>
  #include <vector>
 
@@ -649,7 +868,7 @@ index d38767b..86062b0 100644
      if (mInputQueue->freeBuffersCount() == 0) {
          ALOGV("Waiting for device to return input buffers");
          setState(State::WAITING_FOR_V4L2_BUFFER);
-@@ -463,31 +461,20 @@ bool V4L2Encoder::configureInputFormat(VideoPixelFormat inputFormat, uint32_t st
+@@ -463,36 +461,26 @@ bool V4L2Encoder::configureInputFormat(VideoPixelFormat inputFormat, uint32_t st
 
      // First try to use the requested pixel format directly.
      std::optional<struct v4l2_format> format;
@@ -685,7 +904,13 @@ index d38767b..86062b0 100644
          ALOGE("Invalid input layout");
          return false;
      }
-@@ -737,11 +724,6 @@ bool V4L2Encoder::enqueueInputBuffer(std::unique_ptr<InputFrame> frame) {
+
+     mInputLayout = layout.value();
++    mInputSize = format->fmt.pix_mp.plane_fmt[0].sizeimage;
+     if (!contains(Rect(mInputLayout->mCodedSize.width, mInputLayout->mCodedSize.height),
+                   Rect(mVisibleSize.width, mVisibleSize.height))) {
+         ALOGE("Input size %s exceeds encoder capability, encoder can handle %s",
+@@ -737,11 +725,6 @@ bool V4L2Encoder::enqueueInputBuffer(std::unique_ptr<InputFrame> frame) {
      ALOG_ASSERT(mInputQueue->freeBuffersCount() > 0);
      ALOG_ASSERT(mState == State::ENCODING);
      ALOG_ASSERT(frame);
@@ -697,7 +922,7 @@ index d38767b..86062b0 100644
      auto index = frame->index();
      auto timestamp = frame->timestamp();
 
-@@ -759,29 +741,25 @@ bool V4L2Encoder::enqueueInputBuffer(std::unique_ptr<InputFrame> frame) {
+@@ -759,30 +742,12 @@ bool V4L2Encoder::enqueueInputBuffer(std::unique_ptr<InputFrame> frame) {
               .tv_usec = static_cast<time_t>(timestamp % ::base::Time::kMicrosecondsPerSecond)});
      size_t bufferId = buffer->bufferId();
 
@@ -720,31 +945,21 @@ index d38767b..86062b0 100644
 -        // Workaround: filling length should not be needed. This is a bug of videobuf2 library.
 -        buffer->setPlaneSize(i, mInputLayout->mPlanes[i].mSize + planes[i].mOffset);
 -        buffer->setPlaneBytesUsed(i, bytesUsed);
-+    const int w = mVisibleSize.width;
-+    const int h = mVisibleSize.height;
-+    const size_t area = static_cast<size_t>(w) * h;
-+    const auto& nv12 = frame->nv12();
-+    const size_t stride = mInputLayout->mPlanes[0].mStride;
-+    const size_t uvOffset = mInputLayout->mPlanes[1].mOffset;
-+    const size_t length = buffer->getPlaneSize(0);
-+    auto dst = static_cast<uint8_t*>(buffer->getPlaneMapping(0));
-+    if (!dst || nv12.size() != area * 3 / 2 || stride < unsigned(w) || stride > INT32_MAX ||
-+        uvOffset < stride * h || uvOffset > length || stride * (h / 2) > length - uvOffset) {
-+        ALOGE("Invalid NV12 input layout");
-+        return false;
-     }
-+    if (libyuv::NV12Copy(nv12.data(), w, nv12.data() + area, w, dst, stride,
-+                         dst + uvOffset, stride, w, h) != 0) return false;
-+    buffer->setPlaneBytesUsed(0, length);
-
+-    }
+-
 -    if (!std::move(*buffer).queueDMABuf(frame->fds())) {
 -        ALOGE("Failed to queue input buffer using QueueDMABuf");
-+    if (!std::move(*buffer).queueMMap()) {
-+        ALOGE("Failed to queue MMAP input buffer");
-         onError();
+-        onError();
++    const int fd = mDmaInput->convert(bufferId, *frame->buffer());
++    if (fd < 0) return false;
++    buffer->setPlaneSize(0, mInputSize);
++    buffer->setPlaneBytesUsed(0, mInputSize);
++    if (!std::move(*buffer).queueDMABuf({fd})) {
++        ALOGE("Failed to queue DMA-BUF input");
          return false;
      }
-@@ -818,10 +796,8 @@ bool V4L2Encoder::enqueueOutputBuffer() {
+
+@@ -818,10 +783,8 @@ bool V4L2Encoder::enqueueOutputBuffer() {
 
      size_t bufferId = buffer->bufferId();
 
@@ -757,7 +972,7 @@ index d38767b..86062b0 100644
          onError();
          return false;
      }
-@@ -899,7 +875,14 @@ bool V4L2Encoder::dequeueOutputBuffer() {
+@@ -899,7 +862,14 @@ bool V4L2Encoder::dequeueOutputBuffer() {
          return false;
      }
 
@@ -773,7 +988,7 @@ index d38767b..86062b0 100644
      ::base::TimeDelta timestamp = ::base::TimeDelta::FromMicroseconds(
              buffer->getTimeStamp().tv_usec +
              buffer->getTimeStamp().tv_sec * ::base::Time::kMicrosecondsPerSecond);
-@@ -917,6 +900,16 @@ bool V4L2Encoder::dequeueOutputBuffer() {
+@@ -917,6 +887,16 @@ bool V4L2Encoder::dequeueOutputBuffer() {
      std::unique_ptr<BitstreamBuffer> bitstreamBuffer =
              std::move(mOutputBuffers[buffer->bufferId()]);
      if (encodedDataSize > 0) {
@@ -790,7 +1005,7 @@ index d38767b..86062b0 100644
          if (!mInjectParamsBeforeIDR) {
              // No need to inject SPS or PPS before IDR frames, we can just return the buffer as-is.
              mOutputBufferDoneCb.Run(encodedDataSize, timestamp.InMicroseconds(),
-@@ -977,9 +970,7 @@ bool V4L2Encoder::dequeueOutputBuffer() {
+@@ -977,9 +957,7 @@ bool V4L2Encoder::dequeueOutputBuffer() {
 
      // Queue a new output buffer to replace the one we dequeued.
      buffer = nullptr;
@@ -801,18 +1016,25 @@ index d38767b..86062b0 100644
  }
 
  bool V4L2Encoder::createInputBuffers() {
-@@ -988,9 +979,7 @@ bool V4L2Encoder::createInputBuffers() {
+@@ -988,14 +966,15 @@ bool V4L2Encoder::createInputBuffers() {
      ALOG_ASSERT(!mInputQueue->isStreaming());
      ALOG_ASSERT(mInputBuffers.empty());
 
 -    // No memory is allocated here, we just generate a list of buffers on the input queue, which
 -    // will hold memory handles to the real buffers.
--    if (mInputQueue->allocateBuffers(kInputBufferCount, V4L2_MEMORY_DMABUF) < kInputBufferCount) {
-+    if (mInputQueue->allocateBuffers(kInputBufferCount, V4L2_MEMORY_MMAP) < kInputBufferCount) {
+     if (mInputQueue->allocateBuffers(kInputBufferCount, V4L2_MEMORY_DMABUF) < kInputBufferCount) {
          ALOGE("Failed to create V4L2 input buffers.");
          return false;
      }
-@@ -1005,9 +994,7 @@ bool V4L2Encoder::createOutputBuffers() {
+
+     mInputBuffers.resize(mInputQueue->allocatedBuffersCount());
++    mDmaInput = std::make_unique<DmaInput>(mInputBuffers.size(), mVisibleSize,
++            mInputLayout->mPlanes[0].mStride, mInputLayout->mPlanes[1].mOffset, mInputSize);
++    if (!mDmaInput->valid()) return false;
+     return true;
+ }
+
+@@ -1005,9 +984,7 @@ bool V4L2Encoder::createOutputBuffers() {
      ALOG_ASSERT(!mOutputQueue->isStreaming());
      ALOG_ASSERT(mOutputBuffers.empty());
 
@@ -824,7 +1046,7 @@ index d38767b..86062b0 100644
          ALOGE("Failed to create V4L2 output buffers.");
          return false;
 diff --git a/components/VideoEncoder.cpp b/components/VideoEncoder.cpp
-index e3e19c2..d06860b 100644
+index e3e19c2..82c1635 100644
 --- a/components/VideoEncoder.cpp
 +++ b/components/VideoEncoder.cpp
 @@ -6,13 +6,7 @@
@@ -839,12 +1061,12 @@ index e3e19c2..d06860b 100644
 -        mPixelFormat(pixelFormat),
 -        mIndex(index),
 -        mTimestamp(timestamp) {}
-+VideoEncoder::InputFrame::InputFrame(std::vector<uint8_t>&& nv12, uint64_t index, int64_t timestamp)
-+      : mNv12(std::move(nv12)), mIndex(index), mTimestamp(timestamp) {}
++VideoEncoder::InputFrame::InputFrame(sp<GraphicBuffer> buffer, uint64_t index, int64_t timestamp)
++      : mBuffer(std::move(buffer)), mIndex(index), mTimestamp(timestamp) {}
 
  }  // namespace android
 diff --git a/components/include/v4l2_codec2/components/V4L2EncodeComponent.h b/components/include/v4l2_codec2/components/V4L2EncodeComponent.h
-index 0b150e4..5136db4 100644
+index 0b150e4..36a2d49 100644
 --- a/components/include/v4l2_codec2/components/V4L2EncodeComponent.h
 +++ b/components/include/v4l2_codec2/components/V4L2EncodeComponent.h
 @@ -26,7 +26,6 @@
@@ -867,7 +1089,7 @@ index 0b150e4..5136db4 100644
      // Set the component listener on the encoder thread.
      void setListenerTask(const std::shared_ptr<Listener>& listener, ::base::WaitableEvent* done);
 
-@@ -148,10 +144,7 @@ private:
+@@ -148,20 +144,12 @@ private:
      // The component's listener to be notified when events occur, only accessed on encoder thread.
      std::shared_ptr<Listener> mListener;
 
@@ -875,11 +1097,10 @@ index 0b150e4..5136db4 100644
 -    std::queue<std::unique_ptr<C2Work>> mInputConverterQueue;
 -    // An input format convertor will be used if the device doesn't support the video's format.
 -    std::unique_ptr<FormatConverter> mInputFormatConverter;
-+    std::vector<uint8_t> mRgba;
-
+-
      // The bitrate currently configured on the v4l2 device.
      uint32_t mBitrate = 0;
-@@ -159,9 +152,6 @@ private:
+     // The bitrate mode currently configured on the v4l2 device.
      C2Config::bitrate_mode_t mBitrateMode = C2Config::BITRATE_CONST;
      // The framerate currently configured on the v4l2 device.
      uint32_t mFramerate = 0;
@@ -904,7 +1125,7 @@ index fefebf0..47af123 100644
      void Initialize(const C2String& name);
 
 diff --git a/components/include/v4l2_codec2/components/V4L2Encoder.h b/components/include/v4l2_codec2/components/V4L2Encoder.h
-index d7b55c0..15c3e9b 100644
+index d7b55c0..17c001f 100644
 --- a/components/include/v4l2_codec2/components/V4L2Encoder.h
 +++ b/components/include/v4l2_codec2/components/V4L2Encoder.h
 @@ -28,7 +28,7 @@ class V4L2Queue;
@@ -916,11 +1137,28 @@ index d7b55c0..15c3e9b 100644
      static constexpr size_t kOutputBufferCount = 2;
 
      static std::unique_ptr<VideoEncoder> create(
+@@ -177,6 +177,8 @@ private:
+
+     // List of frames associated with each buffer in the V4L2 device input queue.
+     std::vector<std::unique_ptr<InputFrame>> mInputBuffers;
++    std::unique_ptr<class DmaInput> mDmaInput;
++    size_t mInputSize = 0;
+     // List of bitstream buffers associated with each buffer in the V4L2 device output queue.
+     std::vector<std::unique_ptr<BitstreamBuffer>> mOutputBuffers;
+
 diff --git a/components/include/v4l2_codec2/components/VideoEncoder.h b/components/include/v4l2_codec2/components/VideoEncoder.h
-index 7e5a3c2..e446dca 100644
+index 7e5a3c2..92261a7 100644
 --- a/components/include/v4l2_codec2/components/VideoEncoder.h
 +++ b/components/include/v4l2_codec2/components/VideoEncoder.h
-@@ -22,28 +22,17 @@ struct BitstreamBuffer;
+@@ -10,6 +10,7 @@
+ #include <vector>
+
+ #include <base/callback.h>
++#include <ui/GraphicBuffer.h>
+ #include <ui/Size.h>
+
+ #include <v4l2_codec2/common/Common.h>
+@@ -22,28 +23,17 @@ struct BitstreamBuffer;
 
  class VideoEncoder {
  public:
@@ -937,8 +1175,8 @@ index 7e5a3c2..e446dca 100644
 -        const std::vector<int>& fds() const { return mFds; }
 -        const std::vector<VideoFramePlane>& planes() const { return mPlanes; }
 -        VideoPixelFormat pixelFormat() const { return mPixelFormat; }
-+        InputFrame(std::vector<uint8_t>&& nv12, uint64_t index, int64_t timestamp);
-+        const std::vector<uint8_t>& nv12() const { return mNv12; }
++        InputFrame(sp<GraphicBuffer> buffer, uint64_t index, int64_t timestamp);
++        const sp<GraphicBuffer>& buffer() const { return mBuffer; }
          uint64_t index() const { return mIndex; }
          int64_t timestamp() const { return mTimestamp; }
 
@@ -948,7 +1186,7 @@ index 7e5a3c2..e446dca 100644
 -        VideoPixelFormat mPixelFormat;
 -        uint64_t mIndex = 0;
 -        int64_t mTimestamp = 0;
-+        std::vector<uint8_t> mNv12;
++        sp<GraphicBuffer> mBuffer;
 +        uint64_t mIndex;
 +        int64_t mTimestamp;
      };

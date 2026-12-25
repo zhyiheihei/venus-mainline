@@ -22,6 +22,11 @@ let
 in
 {
   config = lib.mkIf (options ? lantian.redroidQualcomm && config.lantian.redroidQualcomm.enable) {
+    systemd.tmpfiles.settings.redroid.${config.lantian.redroidQualcomm.dataDir}.d = {
+      mode = lib.mkForce ":0700";
+      user = lib.mkForce ":root";
+      group = lib.mkForce ":root";
+    };
     virtualisation.oci-containers.containers.redroid = {
       image = lib.mkForce "docker.io/redroid/redroid@sha256:d9ef29d08c5e7ff6d4771a9894d4df47725d9a733dc251c47bc40782cc86359a";
       labels."io.containers.autoupdate" = lib.mkForce "disabled";

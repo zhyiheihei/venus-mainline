@@ -442,3 +442,17 @@ profile（readlink -f 含换行）`99778d4a878c56101ecf37c85377e690`、/proc/cmd
 | 验证 | online 成功；`nas-get-serving-system` registered/PS attached/5gnr/46001；ModemManager connected；`qmapmux0.0` IPv4+IPv6，ping 223.5.5.5 0% 丢包，curl HTTP 200；IPv6 table 6000 策略路由正确；systemd 无 failed |
 | 结论 | 5G 数据链路可用；Wi‑Fi 保持主默认路由，5G 为 metric 600 备份；文档警告不影响联网 |
 | 证据 | `~/.cache/ai-agent/5g-final-verify.log`、`5g-clean-restart2.log`、`modem-mcfg-fix3.log`、`colmena-apply2.log` |
+
+## M25（2026-12-25）：主容器 scrcpy 原始帧改用 DMA-BUF
+
+| 项 | 值 |
+|---|---|
+| 假设 / 唯一变量 | Settings 同样滑动，固定 A14、720×1280、默认 H.264，切换 components.so（md5 `d85502b175f858f5ff27b1fcc30bea20` → `72b195fa4d91d026f85fcffa99c3febc`），检查 CPU、出队延迟、画面与 PTS。首次因 /data 权限、watchdog 失败的 base、baseline 不计入对照 |
+| 六件套 md5 | kernel `b0f91c0b12216052d47c21c81c3dfef2`、运行中 FDT `80041f790a8b59dd0dfbfd08a01c1cdb`、initrd `a8bb34095e4ceb930767aeb5c749bd34`、init `30e41e36c26d02b60573cb01b643cb50`、profile `930cb3949364d9af910ba027f55914a8`、cmdline `0662907b2096bdc84f5ca792317dcdf2` |
+| 路径 | `a/logcat`：`Created component [c2.v4l2.avc.encoder]`、`FD660 RGBA -> NV12 DMA-BUF`；`trace-a/trace`：DMA_HEAP_IOCTL_ALLOC、DRM_IOCTL_PRIME_FD_TO_HANDLE、MSM_GEM_SUBMIT 与 video1 OUTPUT QBUF memory=V4L2_MEMORY_DMABUF 成功；CAPTURE 仍 MMAP |
+| 开销 | 不挂 strace，old/new 各 15 秒、8 次往返；HAL 进程 /proc/PID/stat 的 utime+stime（100 Hz）增量 641/125 tick，569/573 帧，11.27 → 2.18 ms CPU/帧。非整机 CPU |
+| 延迟 | lat-old/lat-a 各 6 次往返，strace -ttt 只跟踪 /dev/video1。成功 CAPTURE DQBUF 的调用时刻减 /proc/timer_list 实时钟偏移，再减帧 timestamp；476/496 帧，中位数 12.63 → 5.28 ms，P95 40.90 → 9.15 ms。不是客户端端到端时延 |
+| 验收 | long 60 秒录制 2790 帧（末 PTS 50.028 s，静止时不持续出帧），land 横屏 329 帧，reconnect 间隔两小时后 854 帧。PTS 严格递增，ffmpeg -xerror -err_detect explode -fps_mode passthrough -enc_time_base demux 全片通过；首尾帧对截屏 SSIM 分别 0.998005/0.999975、0.998122/0.999978、0.997582/0.999974。game/actions 实际是 Settings，不算游戏验证 |
+| 旁证 | base/scrcpy.log：`adb: error: stat failed when trying to push to /data/local/tmp/scrcpy-server.jar: Permission denied`。恢复 /data 顶层 system:system 0771 后 push 正常。fleet 原规则 root:root 0700，改为仅创建时应用；隔离 tmpfiles 测试保留 0771，新建 0700 |
+| 未解决 | watchdog 中 09:38、09:57、11:09 三次 system_server_watchdog（旧库一次、新库两次），AMS 持锁线程均阻塞于 LmkdConnection.write → __sendmsg；baseline/logcat 和 resume.log 都有 `lowmemorykiller: epoll_wait failed (errno=22)`，未改 lmkd |
+| 结论 / 证据 | 主容器只读热挂新库，不是 fleet 闭包升级。证据 `~/.cache/ai-agent/venus-dma/` 下上述文件及各目录的 video.mp4、pts、cpu、fferr、ssim、endssim |

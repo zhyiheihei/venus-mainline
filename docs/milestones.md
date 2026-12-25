@@ -878,3 +878,9 @@ boot.img md5 `7b68412cf7b369df580aa8855192b87e`，运行中 FDT md5 `f56f0e7e708
 - 修复：`nixos/modem.nix` 的 `venus-modem-fw` 增加 `ln -sfn /run/modem-fw/image/modem_pr /lib/firmware/qcom/sm8350/modem_pr`（commit `1c5b5f1`，nixos-config lock `60d799c16`，闭包 `184jgdap5mfvz338340x64krhjyhln9c`，仅用户态变动、boot.img 不变）。
 - 验证（`~/.cache/ai-agent/5g-*.log`）：`qmicli --dms-set-operating-mode=online` 成功；`nas-get-serving-system` = `registered` / `PS attached` / `Radio interfaces: 5gnr` / PLMN `460-01`（CHN-UNICOM，信号 38%）；ModemManager `connected`，bearer 走 `rmnet_ipa0` 的 `qmapmux0.0`（mux id 1），拿到 IPv4/IPv6 地址；`ping -I qmapmux0.0 223.5.5.5` 0% 丢包，`curl --interface qmapmux0.0 https://www.baidu.com` HTTP 200；IPv6 表 6000 策略路由正确指向 5G 网关；wi‑Fi 默认路由仍为主，5G 为 metric 600 备份。
 - 遗留：`tqftpserv` 启动仍打印 `ota_firewall/ruleset` / `mcfg.tmp` 缺失警告（不影响注册和上网）；ModemManager 仍显示 `lock: sim-pin2`（SIM 的 PIN2 enabled-not-verified，不阻断上网）；未单独验证 5G 主路由切换（当前 Wi‑Fi 主路由 + 5G metric 600）。
+
+## M25（2026-12-25）：scrcpy 的 RGBA 输入经 Adreno 写 DMA-BUF 供 Iris 编码
+
+- `nixos/venus-redroid-a14.patch` 的 DmaInput 用 EGLImage 导入 gralloc，GLES 3.1 计算着色器在 FD660 上按 Iris 的 stride 和 UV 偏移写 NV12，按 V4L2 槽复用 DMA-BUF。压缩码流 CAPTURE 仍走 M22 验证过的 MMAP；非 RGB 输入仍走 libyuv。
+- fleet current `fm1cnrfkrnzfg10qr5054ym72wijl04r`、booted `53xgwjfa79cp2vgv9dgql3y91plj34rk`，boot.img md5 `7b68412cf7b369df580aa8855192b87e`，运行中 FDT md5 `80041f790a8b59dd0dfbfd08a01c1cdb`。主容器热挂的 components.so 与板包及 Nix 产物 `nhq1apzgxrhmgnxjszivi8kphygcqi5p-venus-redroid-hw` 一致，SHA-256 `d04a5ef03ae56fd743f9414d3574b7e8af63f8bfc985ac4a3900881e438ec78f`。尚未更新 fleet lock，重建容器会回到旧库。
+- `~/.cache/ai-agent/venus-dma/`：相同滑动下 HAL CPU 11.27 → 2.18 ms/帧，帧时间戳至 CAPTURE 出队调用中位数 12.63 → 5.28 ms。横竖屏、长录和重连验证见 `docs/experiments.md` M25。另有新旧库均触发的 lmkd 写阻塞，未解决。

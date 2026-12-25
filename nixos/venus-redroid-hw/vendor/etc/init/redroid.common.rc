@@ -24,7 +24,7 @@ on early-init
     mkdir /dev/input
 
     # disable codec2 by default, DMA Heap required
-    setprop debug.stagefright.ccodec 1
+    setprop debug.stagefright.ccodec 4
     setprop ro.vendor.v4l2_codec2.min_input_buffer_size 17694720
     setprop ro.vendor.v4l2_codec2.encode_concurrent_instances 8
     setprop ro.vendor.v4l2_codec2.decode_concurrent_instances 8

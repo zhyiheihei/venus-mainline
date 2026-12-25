@@ -6,7 +6,7 @@
 
 当前工作分支 `experiment/omnipha-upstream`：内核源 `omnipha/linux-qualcomm-sm8350`
 （Linux 7.3.8，rev `57cdeee3146d2d67f95f132c4e6d30f9e89a5bc7`），本仓库只保留 NixOS 适配。
-当前 userspace 闭包 `s87zrf580q3p9nz6k44n17yc1nxc49bb-nixos-system-venus-27.05pre1143916.23bf3288d87f`
+当前 userspace 闭包 `gz0vfp43y6ns04436dsp9f41ay754mvr-nixos-system-venus-27.05pre1143916.23bf3288d87f`
 （booted `9ik29swx8kf7m8gna59ab0lvc78kzfv4-…`，7.3.8）；boot.img md5 `7b68412cf7b369df580aa8855192b87e`
 （已套 0003/0004/0005 iris non-pixel 补丁）；`/nix` 整盘 229G，另有 6 GiB 加密 swap `sda29`（M9）。
 
@@ -19,11 +19,11 @@ V4L2 H.264 解码 1280×720 5 帧亮度 MSE=0 已验证。`/dev/video0,1` 现为
 
 reDroid（M20）：官方 `redroid/redroid:14.0.0-latest` + host GPU + 叠加 `nixos/venus-redroid-hw/`
 （v4l2_codec2 Codec2 HAL 与修复库），透传 `/dev/video0`、`/dev/video1`、`/dev/dma_heap`。
-scrcpy 需显式 `--video-encoder=c2.v4l2.avc.encoder`（默认仍选软件 `c2.android.avc.encoder`；
-`/apex` 内 XML 覆盖被 init 覆盖挂载，隐藏软件 encoder 未生效，已回退无效覆盖）。
+`redroid.common.rc` 置 `debug.stagefright.ccodec=4`，**默认 scrcpy 即选 `c2.v4l2.avc.encoder`**
+（设 1 会让 AOSP 把 c2.android 排 1、vendor avc encoder 排 UINT32_MAX；4 与 RK3588 一致）。
 保留 `fake_battery=1`、显式 `ro.hardware.vulkan=freedreno`、`entrypoint=/system/bin/init` + `second_stage` 和 `/run`/`/dev/socket` tmpfs（podman 下必需）。
 已知遗留：
-- v4l2_codec2 HEVC/VP9 decoder 未实测。
+- v4l2_codec2 HEVC/VP9 decoder 未实测；默认已走硬件 H.264 encoder（`ccodec=4`）。
 - V4L2 流结束时 `qcom-iris ... error in etb done` 日志（解码输出仍正确）。
 - ALS stream 触发 SLPI `SNS_SEE_I_*` 崩溃（vendor sensor config v4 vs persist registry v6）；
   iio-sensor-proxy claim light SEGV；压力 live stream 未稳定复验。

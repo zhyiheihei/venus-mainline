@@ -393,3 +393,12 @@ L3 成立（闭包 `3mfcjjfp…`，`Loaded GMU firmware v3.1.8`、`wlan0 UP 192.
 | 验证 | `c2.v4l2.avc.encoder (hw) [vendor]` 出现；显式 `--video-encoder=c2.v4l2.avc.encoder` scrcpy rc=0、720×1280 H.264、ffmpeg 0 error、色彩正确（对照 screencap）；logcat `Created component [c2.v4l2.avc.encoder]`；无 GPU fault、无硬复位 |
 | 结论 | reDroid 硬编可用；默认 scrcpy 仍选 `c2.android.avc.encoder`，需显式加 `--video-encoder=c2.v4l2.avc.encoder`；`/apex` 内 XML 覆盖被 init 覆盖挂载，隐藏软件 encoder 未解决 |
 | 遗留 | v4l2_codec2 HEVC/VP9 decoder 未实测；宿主 V4L2 `error in etb done` |
+
+## M21（2026-12-25）：scrcpy 默认硬件编码
+
+| 项 | 值 |
+|---|---|
+| 唯一变量 | `redroid.common.rc`：`debug.stagefright.ccodec` `1` → `4` |
+| 闭包 | `gz0vfp43y6ns04436dsp9f41ay754mvr-nixos-system-venus-27.05pre1143916.23bf3288d87f`（`--no-reboot`，booted `9ik29…` 不变） |
+| 验证 | `getprop debug.stagefright.ccodec=4`；`--list-encoders` 首项 `c2.v4l2.avc.encoder (hw) [vendor]`；**默认不带 `--video-encoder` 的 scrcpy** 录制 rc=0，logcat `Created component [c2.v4l2.avc.encoder]`，无硬复位 |
+| 结论 | `ccodec=1` 在 AOSP `Codec2InfoBuilder` 里把软件 c2.android rank=1、vendor `.avc.encoder` rank=UINT32_MAX；改成 4 后硬件排第一，与 RK3588 的 `ccodec=4` 一致 |

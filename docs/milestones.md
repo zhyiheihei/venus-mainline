@@ -831,3 +831,22 @@ init/vintf/seccomp/media_codecs_c2；并覆盖 `redroid.common.rc` 置 `debug.st
 遗留：宿主 V4L2 流结束仍有 `error in etb done`；v4l2_codec2 的 HEVC/VP9 decoder 只声明未实测；
 硬件编码只验证 H.264 encoder；软件 encoder 隐藏尚未完成，使用 scrcpy 需加 `--video-encoder=c2.v4l2.avc.encoder`。
 日志：`~/.cache/ai-agent/deploy-final-hwcodec.log`、`final-clean-state.txt`、`final-hw.mp4`、`main-encoders.txt`。
+
+## M21（2026-12-25）：scrcpy 默认选硬件编码
+
+根因：`redroid.common.rc` 里 `debug.stagefright.ccodec=1`。AOSP `Codec2InfoBuilder.cpp` 对该选项的行为是
+`c2.android.avc.encoder` rank=1、所有以 `.avc.encoder` 结尾的 vendor Codec2 组件 rank=`UINT32_MAX`，
+因此 `MediaCodec.createEncoderByType("video/avc")` 默认选软件编码器。改为 `debug.stagefright.ccodec=4`
+（所有组件用正常 rank；不删任何软件编码器，保留回退），recreate/restart 后 `c2.v4l2.avc.encoder`
+排在 h264 列表第一位。
+
+验证（闭包 `gz0vfp43y6ns04436dsp9f41ay754mvr-nixos-system-venus-27.05pre1143916.23bf3288d87f`，
+`--no-reboot` 切换；booted `9ik29…`，boot_id 不变，7.3.8）：
+- `getprop debug.stagefright.ccodec` = `4`；`sys.boot_completed=1`；Codec2 服务 running；
+- `scrcpy -s 192.168.0.68:5555 --list-encoders` 首项为
+  `--video-codec=h264 --video-encoder=c2.v4l2.avc.encoder (hw) [vendor]`；
+- **不带 `--video-encoder` 的默认 scrcpy** 录制 rc=0，logcat `Created component [c2.v4l2.avc.encoder]`
+  （不再出现 `c2.android.avc.encoder`），画质/颜色正常，无硬复位；
+- 与 RK3588 redroid 一致：RK 的 `debug.stagefright.ccodec` 也是 `4`。
+
+日志：`~/.cache/ai-agent/deploy-ccodec4.log`、`main-ccodec4-encoders.txt`、`main-default-cc4-enc.txt`。

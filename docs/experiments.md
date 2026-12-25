@@ -472,3 +472,11 @@ profile（readlink -f 含换行）`99778d4a878c56101ecf37c85377e690`、/proc/cmd
 | 修复 | gralloc 增加 NV12/GR88 并脱离 STL；components.so 加 decoder 补丁；cage+scrcpy 本地显示；Android DNS NAT 到 192.168.0.1 |
 | 验证 | Gallery 播放 H.264 出现 `c2.v4l2.avc.decoder` 与 25 个输出缓冲；截图为视频帧；用户实测本地面板/触摸可用；`ping www.baidu.com` 成功；时区 CST；`getty@tty1`/`autovt@tty1` inactive，cage-tty1 active，串口 getty active |
 | 证据 | `~/.cache/ai-agent/venus-deploy/`、`~/.cache/ai-agent/gbm_gralloc-src/`、`~/.cache/ai-agent/venus-dma/src` |
+
+## M28（2026-12-26）：reDroid GApps + Magisk（保留 /data）
+
+| 项 | 值 |
+|---|---|
+| 变量 | 镜像由官方 `redroid/redroid:14.0.0-latest` 换成 redroid-script 派生的 `localhost/redroid:14.0.0-gapps-magisk`（MindTheGapps 14 arm64 20240226 + Magisk 31.1），数据卷不变 |
+| 验证 | `/data` 45G 且既有第三方应用保留、顶层 771 1000:1000；Play Store 登录界面截图、GMS/GSF/Vending 进程运行；Magisk 31.1 `/sbin/su -c` -> `Uid: 0`、manager app 已装；lmkd `SL` 且 CPU 计数稳定；logcat `Created component [c2.v4l2.avc.encoder]`/`FD660 RGBA -> NV12 DMA-BUF`；overlay 28 个挂载；时区与 DNS 正常 |
+| 证据 | `~/.cache/ai-agent/venus-deploy/gapps-*`；闭包 `j8qz98d8wzar27pjjgifn7c7npm1fgl2`；镜像 ID `0853cb9a21ff`（本地，pull=never） |

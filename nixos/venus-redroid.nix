@@ -28,7 +28,8 @@ in
       group = lib.mkForce ":root";
     };
     virtualisation.oci-containers.containers.redroid = {
-      image = lib.mkForce "docker.io/redroid/redroid@sha256:d9ef29d08c5e7ff6d4771a9894d4df47725d9a733dc251c47bc40782cc86359a";
+      image = lib.mkForce "localhost/redroid:14.0.0-gapps-magisk";
+      pull = lib.mkForce "never";
       labels."io.containers.autoupdate" = lib.mkForce "disabled";
       entrypoint = "/system/bin/init";
       tmpFs = {

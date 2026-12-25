@@ -2,7 +2,7 @@
 
 小米 11（venus / SM8350）的 standalone NixOS，同时以 `nixosModules.venus` 供 nixos-config 的 fleet 主机使用。目标是系统跑通、WiFi 可用、串口可用、日志里不留异常。
 
-## 当前状态（2026-12-25，M27：硬件解码 + 本地屏幕 + 时区/DNS）
+## 当前状态（2026-12-26，M28：reDroid GApps + Magisk）
 
 `fix/venus-codec2-a14` 已快进合入 `origin/main`（`0a9c311`），基于 `experiment/omnipha-upstream`：内核源
 `omnipha/linux-qualcomm-sm8350`（Linux 7.3.8，rev `57cdeee3146d2d67f95f132c4e6d30f9e89a5bc7`），
@@ -34,6 +34,7 @@ M26 的 `system/bin/lmkd` 用镜像同版 AOSP `android-14.0.0_r45` + 上游 `66
 新内核的 pidfd 退出也会收到 EPOLLHUP；未修复的 lmkd 会误关 AMS 连接，最终可能出现
 `epoll_wait failed (errno=22)` 和 `LmkdConnection.write` watchdog。更新镜像前核对上游是否已修复。
 M27：`gralloc.gbm.so` 同时提供 64 位与 32 位（`vendor/lib64/hw`、`vendor/lib/hw`），给 YCbCr_420_888 导出 NV12（GR88 单缓冲）；不能依赖镜像 `libc++_shared.so`（原库 `std::__1` 与镜像 `std::__ndk1` ABI 冲突，SurfaceFlinger sphal `dlopen` 失败导致解码黑屏）。`libv4l2_codec2_components.so` 合入 V4L2 decoder 三个补丁后，Gallery 播放 H.264 走 `c2.v4l2.avc.decoder`。本地显示由 `venus-redroid-display.nix` 在 tty1 起 cage kiosk + scrcpy；必须屏蔽 `getty@tty1`/`autovt@tty1` 并把 `getty.target.wants` 只留 `serial-getty@ttyGS0`，否则 `colmena apply` 拉起 getty 会把 cage 打停。Android 默认 DNS 是框架硬编码 `8.8.8.8`，宿主用 `networking.nftables.tables.venus_redroid_dns` 把 `10.88.0.0/16` 到 `8.8.8.8:53` 的 UDP/TCP DNAT 到 `192.168.0.1:53`，poststart 关 `captive_portal_mode`/`private_dns_mode`；时区由 `redroid.common.rc` 和 poststart 设 `Asia/Shanghai`。
+M28：reDroid 镜像改为本地派生 `localhost/redroid:14.0.0-gapps-magisk`（ID `0853cb9a21ff`，基于官方 `14.0.0-latest` 的 digest `d9ef29d…`，用 `redroid-script -a 14.0.0 -mtg -m` 加 MindTheGapps 14 arm64 `20240226` + Magisk 31.1；`pull = "never"`）。镜像在持久化 podman storage `/nix/persistent/var/lib/containers`，丢失后需按同样方式重建并重新 `podman load`；官方基础镜像与旧镜像不要删。实测 Play Store UI 可打开、GMS/GSF/Vending 进程运行，`/sbin/su -c` 返回 `Uid: 0`、Magisk 31.1 与 manager app 已安装；`/data` 45G 与既有第三方应用（崩坏星穹铁道等）保留，`/data` 顶层仍为 `771 1000:1000`，硬件编解码与 lmkd overlay 仍生效。
 正式部署检查两个文件均从同一个 `venus-redroid-hw` 挂载，不能把容器内热挂当成 fleet 更新。
 `/data` 顶层需保留 Android
 设置的 system:system 0771；宿主 tmpfiles 的 mode/user/group 用 `:` 前缀，只在创建时应用。

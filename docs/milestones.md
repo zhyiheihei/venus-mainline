@@ -890,3 +890,10 @@ boot.img md5 `7b68412cf7b369df580aa8855192b87e`，运行中 FDT md5 `f56f0e7e708
 - `nixos/venus-redroid-a14.patch` 增加 V4L2 decoder 三个适配（非零 coded size、设备最小输入缓冲、默认 4 个 capture 缓冲）；`libv4l2_codec2_components.so` 重编。`gralloc.gbm.so` 增加 YCbCr_420_888（NV12/GR88）支持并去掉 libc++/STL 依赖，32/64 位均放进 `venus-redroid-hw`；此前 SurfaceFlinger sphal `dlopen` 失败导致解码黑屏，修后 Gallery 播放 H.264 走 `c2.v4l2.avc.decoder`，V4L2Decoder 建立 25 个输出缓冲，截图见视频帧。
 - `venus-redroid-display.nix`：tty1 cage kiosk 运行 scrcpy；DSI-1 `1440x3200@120Hz`、FD660 GLES；`stmfts_spi` 触摸由 libinput 接管。屏蔽 `getty@tty1`/`autovt@tty1` 并限制 `getty.target.wants` 为串口 getty，避免 `colmena apply` 拉起 getty 打停 cage。
 - 时区设 `Asia/Shanghai`（`redroid.common.rc` + `venus-redroid-poststart`）；Android 默认 DNS `8.8.8.8` 在国内超时，`networking.nftables.tables.venus_redroid_dns` 将 `10.88.0.0/16` 的 53 端口 DNAT 到 `192.168.0.1`，并关闭 captive portal/private DNS。实测 Android `ping www.baidu.com` 解析并连通；本地屏幕/触摸由用户实机确认可用。
+
+## M28（2026-12-26）：reDroid 加 MindTheGapps + Magisk
+
+- 用 `redroid-script` 的 `14.0.0`、`-mtg`、`-m` 从官方 `redroid/redroid:14.0.0-latest`（digest `d9ef29d…`）派生本地镜像 `localhost/redroid:14.0.0-gapps-magisk`（ID `0853cb9a21ff`，arm64，2.96GB）；`nixos/venus-redroid.nix` 改为该本地 tag 且 `pull = "never"`，镜像位于持久化 `/nix/persistent/var/lib/containers`。
+- 保留原数据卷 `/nix/persistent/var/lib/redroid`（切换前 reflink 备份，验证后删除）；实测 `/data` 45G、第三方应用保留，`/data` 顶层 `771 1000:1000`；Play Store 显示登录界面（`com.android.vending`），GMS/GSF/Vending 进程在跑；`com.topjohnwu.magisk` 已安装、`magisk -v` = `31.1:MAGISK:R`、`/sbin/su -c "grep Uid /proc/self/status"` = `Uid: 0`，lmkd 稳定在 `SL`、采样 utime/stime 不增长。
+- 硬件路径未回退：scrcpy/录屏日志有 `Created component [c2.v4l2.avc.encoder]`、`DmaInput: NV12`、`FD660 RGBA -> NV12 DMA-BUF`；`venus-redroid-hw` 28 个挂载来自同一 store 路径，`getprop debug.stagefright.ccodec=4`，时区 `Asia/Shanghai`，Android `ping www.baidu.com` 通。boot kernel/initrd/venus-boot.img 未变，无宿主机重启。
+- 证据：`~/.cache/ai-agent/venus-deploy/gapps-*.log|txt`、`gapps-playstore2.png`、`gapps-apply.log`。

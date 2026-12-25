@@ -456,3 +456,10 @@ profile（readlink -f 含换行）`99778d4a878c56101ecf37c85377e690`、/proc/cmd
 | 旁证 | base/scrcpy.log：`adb: error: stat failed when trying to push to /data/local/tmp/scrcpy-server.jar: Permission denied`。恢复 /data 顶层 system:system 0771 后 push 正常。fleet 原规则 root:root 0700，改为仅创建时应用；隔离 tmpfiles 测试保留 0771，新建 0700 |
 | 未解决 | watchdog 中 09:38、09:57、11:09 三次 system_server_watchdog（旧库一次、新库两次），AMS 持锁线程均阻塞于 LmkdConnection.write → __sendmsg；baseline/logcat 和 resume.log 都有 `lowmemorykiller: epoll_wait failed (errno=22)`，未改 lmkd |
 | 结论 / 证据 | 主容器只读热挂新库，不是 fleet 闭包升级。证据 `~/.cache/ai-agent/venus-dma/` 下上述文件及各目录的 video.mp4、pts、cpu、fferr、ssim、endssim |
+
+## M26（2026-12-25）：A14 lmkd 区分 pidfd 退出和客户端断开
+
+- 主容器与 M25 六件套相同，唯一变量为 /system/bin/lmkd。证据在 `~/.cache/ai-agent/venus-dma/drop/`。旧进程的 `epoll`：`epoll_pwait(3, 0xffffeb143b70, -1, -1, NULL, 8) = -1 EINVAL`。第四份 watchdog（`dropwatch`）记录 AMS 阻塞 67 秒，持锁线程 `LmkdConnection.write(LmkdConnection.java:267)` → `__sendmsg`。只重启旧 lmkd 便恢复 AMS 通信，但不修正退出事件处理。
+- 镜像 UD2A.240505.001.W1 对应 AOSP android-14.0.0_r45。用 platform/system/memory/lmkd 的 `1b1b088c40eb66622b16b0453a91aae7dbe467cf`，原样回移 [667fdbf](https://android.googlesource.com/platform/system/memory/lmkd/+/667fdbfe923e5908de0ff9592db47cf768e3d6a8)，只改 lmkd.cpp 的 HUP 分派。按 Android.bp 的 lmkd、libstatslogc、liblmkd_utils 源文件和宏，clang/lld 21.1.8，arm64 API 34，链接同镜像系统库。产物 `nixos/venus-redroid-hw/system/bin/lmkd` SHA-256 `2aecdc15f09fec017842aa71a8645baaceb65b8450709203dba8716e20705882`，原版 `1ae7aea95dfebc4bbb258b6abf74d8b40f64c0e12dcdaa15d99ec27b5a5fe3f9`。
+- 同内核独立进程调用两版真实 mainloop（`regression.cpp`），子进程退出并 waitpid 后 pidfd 收到 0x11。判据是清除 pending、保留模拟控制连接；`result-stock` 为 `pending=6 connection=-1`，`result-fixed` 为 `pending=-1 connection=4`。没有在主 lmkd 上制造内存压力。
+- 主容器热挂后 `fixed-start` 中 `lmkd updated properties successfully`；epoll 等待上限 5 与注册数 5 一致。system_server PID 28671 保持不变。热测 `hot/video.mp4` 100 秒，5231 帧，PTS 严格递增，严格解码无错误。发生第二路投屏，首帧与操作前截屏 SSIM 0.851，不能据此判定首帧一致。

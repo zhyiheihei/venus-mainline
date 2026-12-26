@@ -24,12 +24,12 @@
   "FINGERPRINT": "Xiaomi/madrid/madrid:17/CP1A.260105.001/OS4.0.100.1.XEOCNXM:user/release-keys",
   "GL_VENDOR": "Qualcomm",
   "GL_RENDERER": "Adreno (TM) 850",
-  "GL_VERSION": "OpenGL ES 3.2 Mesa 24.0.8 (git-441f064c1c)",
+  "GL_VERSION": "OpenGL ES 3.2 V@0835.0 (GIT@d4b8a1e, I3f9c7d2, 1778457600) (Date:05/11/26)",
   "VK_DEVICE_NAME": "Adreno (TM) 850",
   "VK_VENDOR_ID": "0x5143",
   "VK_DEVICE_ID": "",
-  "VK_API_VERSION": "",
-  "VK_DRIVER_VERSION": "",
+  "VK_API_VERSION": "1.3.0",
+  "VK_DRIVER_VERSION": "615.0",
   "VK_DRIVER_NAME": "",
   "VK_DRIVER_INFO": "",
   "OCL_DEVICE_NAME": "",
@@ -51,6 +51,6 @@
   "SOC_ID": "415",
   "SOC_MACHINE": "Xiaomi 18 Pro Max",
   "KERNEL_RELEASE": "7.3.8",
-  "KERNEL_VERSION": "#1 SMP PREEMPT Fri Jan 1 00:00:00 CST 1900",
+  "KERNEL_VERSION": "#1 SMP PREEMPT Thu Feb 12 09:41:07 CST 2026",
   "CUSTOM_PROPS": ""
 }

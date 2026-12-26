@@ -74,6 +74,11 @@ class Toggler:
             self.busy = False
 
 
+def power_name(name):
+    name = name.lower()
+    return "pwrkey" in name or "power button" in name
+
+
 def power_devices():
     devices = []
     for path in evdev.list_devices():
@@ -86,7 +91,7 @@ def power_devices():
         except OSError:
             device.close()
             continue
-        if ecodes.KEY_POWER in keys:
+        if ecodes.KEY_POWER in keys and power_name(device.name):
             devices.append(device)
         else:
             device.close()

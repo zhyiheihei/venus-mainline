@@ -10,6 +10,12 @@ in
     (options ? lantian.redroid && config.lantian.redroid.enable)
     || (options ? lantian.redroidQualcomm && config.lantian.redroidQualcomm.enable)
   ) {
+    lantian.harden = lib.mkIf (options ? lantian.harden) {
+      venus-powerkey = {
+        enable = "network";
+        enableConfinement = false;
+      };
+    };
     systemd.services.venus-powerkey = {
       description = "venus: power key toggles the local display";
       wantedBy = [ "multi-user.target" ];
@@ -17,7 +23,7 @@ in
       serviceConfig = {
         ExecStart = "${package}/bin/venus-powerkey";
         Restart = "always";
-        RestartSec = 2;
+        RestartSec = 5;
         PrivateDevices = lib.mkForce false;
         ProtectProc = lib.mkForce "default";
         ProcSubset = lib.mkForce "all";

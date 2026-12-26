@@ -46,6 +46,16 @@ let
       sleep 2
     done
   '';
+  mesaAndroid = import ./venus-redroid-mesa { inherit pkgs; };
+  mesaVolumes = [
+    "${mesaAndroid.mesa}/libEGL.so:/vendor/lib64/egl/libEGL_mesa.so"
+    "${mesaAndroid.mesa}/libGLESv2.so:/vendor/lib64/egl/libGLESv2_mesa.so"
+    "${mesaAndroid.mesa}/libvulkan_freedreno.so:/vendor/lib64/hw/vulkan.freedreno.so"
+    "${mesaAndroid.mesa}/libgbm.so.1:/vendor/lib64/libgbm.so.1"
+    "${mesaAndroid.mesa}/libgallium_dri.so:/vendor/lib64/dri/libgallium_dri.so"
+    "${mesaAndroid.libdrm}/lib/libdrm.so.2:/vendor/lib64/libdrm.so.2"
+    "${mesaAndroid.gbmBackend}:/data/gbm"
+  ];
   propsDir = ./venus-redroid-props;
   propsVolumes = [
     "${propsDir}/module.prop:/data/adb/modules/venus-props/module.prop:ro"
@@ -117,7 +127,7 @@ in
           "/dev/video0:/dev/video0"
           "/dev/video1:/dev/video1"
           "/dev/dma_heap:/dev/dma_heap"
-        ] ++ overlayVolumes ++ propsVolumes;
+        ] ++ overlayVolumes ++ propsVolumes ++ mesaVolumes;
         cmd = lib.mkForce redroidCmd;
       };
       systemd.services.podman-redroid = {
@@ -158,7 +168,7 @@ in
     })
     (lib.mkIf (options ? lantian.redroid && config.lantian.redroid.enable) {
       virtualisation.oci-containers.containers.redroid.cmd = lib.mkForce redroidCmd;
-      virtualisation.oci-containers.containers.redroid.volumes = lib.mkAfter propsVolumes;
+      virtualisation.oci-containers.containers.redroid.volumes = lib.mkAfter (propsVolumes ++ mesaVolumes);
       systemd.tmpfiles.settings.venus-redroid-props = propsTmpfiles config.lantian.redroid.dataDir;
       systemd.services.venus-redroid-fps = {
         after = [ "podman-redroid.service" ];

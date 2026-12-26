@@ -50,6 +50,7 @@ let
   propsVolumes = [
     "${propsDir}/module.prop:/data/adb/modules/venus-props/module.prop:ro"
     "${propsDir}/system.prop:/data/adb/modules/venus-props/system.prop:ro"
+    "${propsDir}/adb_keys:/data/misc/adb/adb_keys:ro"
   ];
   propsTmpfiles = dataDir: {
     "${dataDir}/adb".d = {
@@ -76,6 +77,21 @@ let
       mode = "0644";
       user = "root";
       group = "root";
+    };
+    "${dataDir}/misc".d = {
+      mode = "0771";
+      user = ":1000";
+      group = ":1000";
+    };
+    "${dataDir}/misc/adb".d = {
+      mode = "0770";
+      user = ":1000";
+      group = ":2000";
+    };
+    "${dataDir}/misc/adb/adb_keys".f = {
+      mode = "0640";
+      user = ":2000";
+      group = ":2000";
     };
   };
 in

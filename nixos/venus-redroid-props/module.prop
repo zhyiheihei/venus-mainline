@@ -1,0 +1,6 @@
+id=venus-props
+name=venus device identity
+version=1
+versionCode=1
+author=venus
+description=Report a Snapdragon 8 Gen 3 flagship identity

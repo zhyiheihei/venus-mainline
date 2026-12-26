@@ -46,6 +46,38 @@ let
       sleep 2
     done
   '';
+  propsDir = ./venus-redroid-props;
+  propsVolumes = [
+    "${propsDir}/module.prop:/data/adb/modules/venus-props/module.prop:ro"
+    "${propsDir}/system.prop:/data/adb/modules/venus-props/system.prop:ro"
+  ];
+  propsTmpfiles = dataDir: {
+    "${dataDir}/adb".d = {
+      mode = "0700";
+      user = "root";
+      group = "root";
+    };
+    "${dataDir}/adb/modules".d = {
+      mode = "0755";
+      user = "root";
+      group = "root";
+    };
+    "${dataDir}/adb/modules/venus-props".d = {
+      mode = "0755";
+      user = "root";
+      group = "root";
+    };
+    "${dataDir}/adb/modules/venus-props/module.prop".f = {
+      mode = "0644";
+      user = "root";
+      group = "root";
+    };
+    "${dataDir}/adb/modules/venus-props/system.prop".f = {
+      mode = "0644";
+      user = "root";
+      group = "root";
+    };
+  };
 in
 {
   config = lib.mkMerge [
@@ -55,6 +87,7 @@ in
         user = lib.mkForce ":root";
         group = lib.mkForce ":root";
       };
+      systemd.tmpfiles.settings.venus-redroid-props = propsTmpfiles config.lantian.redroidQualcomm.dataDir;
       virtualisation.oci-containers.containers.redroid = {
         image = lib.mkForce "localhost/redroid:14.0.0-gapps-magisk";
         pull = lib.mkForce "never";
@@ -68,7 +101,7 @@ in
           "/dev/video0:/dev/video0"
           "/dev/video1:/dev/video1"
           "/dev/dma_heap:/dev/dma_heap"
-        ] ++ overlayVolumes;
+        ] ++ overlayVolumes ++ propsVolumes;
         cmd = lib.mkForce redroidCmd;
       };
       systemd.services.podman-redroid = {
@@ -109,6 +142,8 @@ in
     })
     (lib.mkIf (options ? lantian.redroid && config.lantian.redroid.enable) {
       virtualisation.oci-containers.containers.redroid.cmd = lib.mkForce redroidCmd;
+      virtualisation.oci-containers.containers.redroid.volumes = lib.mkAfter propsVolumes;
+      systemd.tmpfiles.settings.venus-redroid-props = propsTmpfiles config.lantian.redroid.dataDir;
       systemd.services.venus-redroid-fps = {
         after = [ "podman-redroid.service" ];
         wants = [ "podman-redroid.service" ];

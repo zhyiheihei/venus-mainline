@@ -11,7 +11,7 @@ let
   crossPkgs = self.allSystems.x86_64-linux._module.args.pkgs.pkgsCross.aarch64-multiplatform;
 in
 {
-  imports = [ ./venus-redroid.nix ./venus-redroid-display.nix ./venus-powerkey.nix ];
+  imports = [ ./venus-redroid.nix ./venus-redroid-display.nix ./venus-powerkey.nix ./venus-redroid-spoof.nix ];
   lantian.kernel = lib.mkForce (crossPkgs.callPackage ./kernel.nix { debug = config.venus.debug.enable; });
 
   # fleet 用 impermanence："/" 是 tmpfs，只有 /nix 落盘。board 侧不改这个约定

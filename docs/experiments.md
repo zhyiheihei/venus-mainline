@@ -480,3 +480,10 @@ profile（readlink -f 含换行）`99778d4a878c56101ecf37c85377e690`、/proc/cmd
 | 变量 | 镜像由官方 `redroid/redroid:14.0.0-latest` 换成 redroid-script 派生的 `localhost/redroid:14.0.0-gapps-magisk`（MindTheGapps 14 arm64 20240226 + Magisk 31.1），数据卷不变 |
 | 验证 | `/data` 45G 且既有第三方应用保留、顶层 771 1000:1000；Play Store 登录界面截图、GMS/GSF/Vending 进程运行；Magisk 31.1 `/sbin/su -c` -> `Uid: 0`、manager app 已装；lmkd `SL` 且 CPU 计数稳定；logcat `Created component [c2.v4l2.avc.encoder]`/`FD660 RGBA -> NV12 DMA-BUF`；overlay 28 个挂载；时区与 DNS 正常 |
 | 证据 | `~/.cache/ai-agent/venus-deploy/gapps-*`；闭包 `j8qz98d8wzar27pjjgifn7c7npm1fgl2`；镜像 ID `0853cb9a21ff`（本地，pull=never） |
+
+## 2026-12-26：venus-direct 本地旁路验证（未部署）
+
+- 同一轮开机，booted `53xgwjfa`、current/profile `j8qz98d8`。md5：kernel `b0f91c0b12216052d47c21c81c3dfef2`、运行时 FDT `80041f790a8b59dd0dfbfd08a01c1cdb`、initrd `a8bb34095e4ceb930767aeb5c749bd34`、booted init `30e41e36c26d02b60573cb01b643cb50`、profile 路径含换行 `c67ed993d8c40a17e7d860e5250b08be`、cmdline `0662907b2096bdc84f5ca792317dcdf2`；boot.img `7b68412cf7b369df580aa8855192b87e`。
+- 假设：不经编解码也能在现有 Cage 显示 Android 并回传触摸。只增加临时客户端，不停止常驻 scrcpy。日志、截图和校验值在 `~/.cache/ai-agent/venus-direct/`：a 目录不可执行、b 缺 ART 环境时断连，c 注入环境后 `DMA-BUF import OK (not mapped)`。
+- e/f：AB24、stride 3072，滑动 243 次导入，242 次视频缓冲释放，最后一帧仍在显示；Cage 截图裁边缩放后相对 Android 截图 SSIM 0.9950。g：evemu 向 stmfts_spi 回放下滑，Wayland 收到 down、32 次 motion、up，焦点变为 NotificationShade。h：旋转 1/3 后逆旋转比对 SSIM 0.9941/0.9941，恢复 lock 0、fixed-to-user-rotation default。定时结束测试进程并清理设备临时文件；未切换常驻服务。
+- fleet 本地覆盖求值并构建启动器 `07id0r0w`，客户端 `2fr38i0d` 与旁路 `9p977m2v` 的二进制 SHA256 相同，Android 包 `ybs8307d`。未验证正式挂载和服务启动。

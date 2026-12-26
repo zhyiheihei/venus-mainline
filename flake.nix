@@ -46,23 +46,24 @@
           nixpkgs = inputs.nixpkgs;
           venusCrossFor = nixpkgs.legacyPackages.x86_64-linux.pkgsCross.aarch64-multiplatform;
           venusHostPkgs = nixpkgs.legacyPackages.aarch64-linux;
+          androidPkgs = import nixpkgs.outPath {
+            system = "x86_64-linux";
+            config = {
+              allowUnfree = true;
+              android_sdk.accept_license = true;
+            };
+          };
+          venusDirectAndroid = import ./nixos/venus-direct/android.nix { pkgs = androidPkgs; };
           venusKernelPackages = debug: venusHostPkgs.linuxKernel.packagesFor (
             venusCrossFor.callPackage ./nixos/kernel.nix { inherit debug; }
           );
         in
         {
-        packages.x86_64-linux.venus-vaapi-driver =
-          let
-            driverPkgs = import nixpkgs.outPath {
-              system = "x86_64-linux";
-              config = {
-                allowUnfree = true;
-                android_sdk.accept_license = true;
-              };
-            };
-          in
-          driverPkgs.callPackage ./nixos/venus-vaapi-driver.nix { };
+        packages.x86_64-linux.venus-vaapi-driver = androidPkgs.callPackage ./nixos/venus-vaapi-driver.nix { };
+        packages.x86_64-linux.venus-direct-android = venusDirectAndroid;
+        packages.aarch64-linux.venus-direct = venusHostPkgs.callPackage ./nixos/venus-direct { };
         nixosModules.venus = {
+          _module.args.venusDirectAndroid = venusDirectAndroid;
           imports = [
             ./nixos/venus-hardware.nix
             ./nixos/venus-fleet.nix

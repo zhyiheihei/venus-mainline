@@ -1,41 +1,41 @@
-{ config, lib, options, pkgs, ... }:
+{ config, lib, options, pkgs, venusDirectAndroid, ... }:
 
 let
-  adb = pkgs.android-tools;
+  client = pkgs.callPackage ./venus-direct { };
   displayProgram = pkgs.writeShellScript "venus-redroid-display" ''
     set -eu
-    export PATH=${lib.makeBinPath [ adb pkgs.scrcpy pkgs.coreutils ]}:$PATH
-    DEVICE=192.168.0.68:5555
+    export PATH=${lib.makeBinPath [ pkgs.podman pkgs.coreutils ]}:$PATH
     for _ in $(seq 1 180); do
-      adb connect "$DEVICE" >/dev/null 2>&1 || true
-      if [ "$(adb -s "$DEVICE" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+      if [ "$(podman exec redroid getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
         break
       fi
       sleep 2
     done
-    exec ${pkgs.scrcpy}/bin/scrcpy \
-      -s "$DEVICE" \
-      --no-audio \
-      --fullscreen \
-      --stay-awake \
-      --window-borderless \
-      --mouse=sdk \
-      --keyboard=sdk \
-      --video-codec=h264 \
-      --hwdec=disabled \
-      --max-fps=60
+    envfile="$RUNTIME_DIRECTORY/android.env"
+    podman exec redroid awk '
+      $1 == "export" && $2 ~ /^(ANDROID_.*ROOT|ANDROID_DATA|BOOTCLASSPATH|DEX2OATBOOTCLASSPATH)$/ {
+        print $2 "=" $3
+      }
+    ' /init.environ.rc /data/system/environ/classpath > "$envfile"
+    exec ${client}/bin/venus-direct podman exec --user 2000:2000 --preserve-fd 3 \
+      --env-file "$envfile" -e CLASSPATH=/system/framework/venus-direct.jar redroid \
+      /system/bin/app_process /system/bin VenusDisplay /system/lib64/libvenus-direct.so
   '';
 in
 {
-  config = lib.mkIf (options ? lantian.redroidQualcomm && config.lantian.redroidQualcomm.enable) {
+  config = lib.mkIf (
+    (options ? lantian.redroid && config.lantian.redroid.enable)
+    || (options ? lantian.redroidQualcomm && config.lantian.redroidQualcomm.enable)
+  ) {
+    virtualisation.oci-containers.containers.redroid.volumes = [
+      "${venusDirectAndroid}/display.jar:/system/framework/venus-direct.jar:ro"
+      "${venusDirectAndroid}/libdisplay.so:/system/lib64/libvenus-direct.so:ro"
+    ];
     services.cage = {
       enable = true;
       restartIfChanged = true;
       user = "root";
       program = displayProgram;
-      environment = {
-        SDL_VIDEODRIVER = "wayland";
-      };
     };
 
     systemd.defaultUnit = lib.mkForce "multi-user.target";
@@ -47,6 +47,7 @@ in
       after = lib.mkAfter [ "podman-redroid.service" ];
       wants = lib.mkAfter [ "podman-redroid.service" ];
       serviceConfig = {
+        RuntimeDirectory = "venus-direct";
         PrivateDevices = lib.mkForce false;
         PrivateMounts = lib.mkForce false;
         PrivateTmp = lib.mkForce false;

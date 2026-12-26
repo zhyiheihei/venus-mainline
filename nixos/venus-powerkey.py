@@ -22,14 +22,18 @@ def display_on():
     )
 
 
+def backlight(action):
+    subprocess.run(["/bin/sh", BACKLIGHT, action], check=False)
+
+
 def switch():
     if display_on():
         subprocess.run(["systemctl", "stop", UNIT], check=False)
-        subprocess.run([BACKLIGHT, "off"], check=False)
+        backlight("off")
         print("local display off", flush=True)
     else:
         subprocess.run(["systemctl", "start", UNIT], check=False)
-        subprocess.run([BACKLIGHT, "on"], check=False)
+        backlight("on")
         print("local display on", flush=True)
 
 
@@ -68,10 +72,14 @@ class Toggler:
             thread.join()
 
     def _worker(self):
-        self.apply_once()
-        with self.lock:
-            self.last = time.monotonic()
-            self.busy = False
+        try:
+            self.apply_once()
+        except Exception as error:
+            print(f"switch failed: {error}", flush=True)
+        finally:
+            with self.lock:
+                self.last = time.monotonic()
+                self.busy = False
 
 
 def power_name(name):

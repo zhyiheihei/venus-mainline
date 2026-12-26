@@ -1,6 +1,9 @@
 # Magisk loads this at post-fs-data, before the property service freezes ro.*.
-# Values mirror a Xiaomi 14 (houji, SM8650, 120 Hz): games gate their fps
-# whitelists on Build.MANUFACTURER/MODEL/DEVICE and on the fingerprint tags.
+# Values mirror a Xiaomi 18 Pro Max (madrid, SM8975, 1208x2624 @480): games
+# gate their fps whitelists on Build.MANUFACTURER/MODEL/DEVICE and on the
+# fingerprint tags. Codename, model number and SoC come from the device
+# itself (XiaomiFirmwareUpdater firmware track, LineageOS bring-up tree,
+# Skyward's madrid config: "the phone reports ro.soc.model SM8975").
 ro.product.brand=Xiaomi
 ro.product.system.brand=Xiaomi
 ro.product.vendor.brand=Xiaomi
@@ -15,43 +18,41 @@ ro.product.odm.manufacturer=Xiaomi
 ro.product.product.manufacturer=Xiaomi
 ro.product.system_ext.manufacturer=Xiaomi
 ro.product.vendor_dlkm.manufacturer=Xiaomi
-ro.product.model=23127PN0CC
-ro.product.system.model=23127PN0CC
-ro.product.vendor.model=23127PN0CC
-ro.product.odm.model=23127PN0CC
-ro.product.product.model=23127PN0CC
-ro.product.system_ext.model=23127PN0CC
-ro.product.vendor_dlkm.model=23127PN0CC
-ro.product.device=houji
-ro.product.system.device=houji
-ro.product.vendor.device=houji
-ro.product.odm.device=houji
-ro.product.product.device=houji
-ro.product.system_ext.device=houji
-ro.product.vendor_dlkm.device=houji
-ro.product.name=houji
-ro.product.system.name=houji
-ro.product.vendor.name=houji
-ro.product.odm.name=houji
-ro.product.product.name=houji
-ro.product.system_ext.name=houji
-ro.product.vendor_dlkm.name=houji
-ro.product.board=pineapple
-ro.product.marketname=Xiaomi 14
-ro.board.platform=pineapple
+ro.product.model=2611FPNFAG
+ro.product.system.model=2611FPNFAG
+ro.product.vendor.model=2611FPNFAG
+ro.product.odm.model=2611FPNFAG
+ro.product.product.model=2611FPNFAG
+ro.product.system_ext.model=2611FPNFAG
+ro.product.vendor_dlkm.model=2611FPNFAG
+ro.product.device=madrid
+ro.product.system.device=madrid
+ro.product.vendor.device=madrid
+ro.product.odm.device=madrid
+ro.product.product.device=madrid
+ro.product.system_ext.device=madrid
+ro.product.vendor_dlkm.device=madrid
+ro.product.name=madrid
+ro.product.system.name=madrid
+ro.product.vendor.name=madrid
+ro.product.odm.name=madrid
+ro.product.product.name=madrid
+ro.product.system_ext.name=madrid
+ro.product.vendor_dlkm.name=madrid
+ro.product.marketname=Xiaomi 18 Pro Max
 ro.soc.manufacturer=Qualcomm
-ro.soc.model=SM8650
-ro.build.id=UKQ1.231003.002
-ro.build.display.id=UKQ1.231003.002 release-keys
-ro.build.version.incremental=OS1.0.7.0.UNCCNXM
-ro.build.fingerprint=Xiaomi/houji/houji:14/UKQ1.231003.002/OS1.0.7.0.UNCCNXM:user/release-keys
-ro.product.build.fingerprint=Xiaomi/houji/houji:14/UKQ1.231003.002/OS1.0.7.0.UNCCNXM:user/release-keys
-ro.vendor.build.fingerprint=Xiaomi/houji/houji:14/UKQ1.231003.002/OS1.0.7.0.UNCCNXM:user/release-keys
-ro.odm.build.fingerprint=Xiaomi/houji/houji:14/UKQ1.231003.002/OS1.0.7.0.UNCCNXM:user/release-keys
-ro.system.build.fingerprint=Xiaomi/houji/houji:14/UKQ1.231003.002/OS1.0.7.0.UNCCNXM:user/release-keys
-ro.system_ext.build.fingerprint=Xiaomi/houji/houji:14/UKQ1.231003.002/OS1.0.7.0.UNCCNXM:user/release-keys
-ro.bootimage.build.fingerprint=Xiaomi/houji/houji:14/UKQ1.231003.002/OS1.0.7.0.UNCCNXM:user/release-keys
-ro.build.description=houji-user 14 UKQ1.231003.002 OS1.0.7.0.UNCCNXM release-keys
-ro.build.flavor=houji-user
+ro.soc.model=SM8975
+ro.build.id=CP1A.260105.001
+ro.build.display.id=CP1A.260105.001 release-keys
+ro.build.version.incremental=OS4.0.100.1.XEOCNXM
+ro.build.fingerprint=Xiaomi/madrid/madrid:17/CP1A.260105.001/OS4.0.100.1.XEOCNXM:user/release-keys
+ro.product.build.fingerprint=Xiaomi/madrid/madrid:17/CP1A.260105.001/OS4.0.100.1.XEOCNXM:user/release-keys
+ro.vendor.build.fingerprint=Xiaomi/madrid/madrid:17/CP1A.260105.001/OS4.0.100.1.XEOCNXM:user/release-keys
+ro.odm.build.fingerprint=Xiaomi/madrid/madrid:17/CP1A.260105.001/OS4.0.100.1.XEOCNXM:user/release-keys
+ro.system.build.fingerprint=Xiaomi/madrid/madrid:17/CP1A.260105.001/OS4.0.100.1.XEOCNXM:user/release-keys
+ro.system_ext.build.fingerprint=Xiaomi/madrid/madrid:17/CP1A.260105.001/OS4.0.100.1.XEOCNXM:user/release-keys
+ro.bootimage.build.fingerprint=Xiaomi/madrid/madrid:17/CP1A.260105.001/OS4.0.100.1.XEOCNXM:user/release-keys
+ro.build.description=madrid-user 17 CP1A.260105.001 OS4.0.100.1.XEOCNXM release-keys
+ro.build.flavor=madrid-user
 ro.build.type=user
 ro.build.tags=release-keys

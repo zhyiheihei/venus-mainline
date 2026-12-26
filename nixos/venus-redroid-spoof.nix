@@ -36,7 +36,6 @@ in
       after = [ "podman-redroid.service" ];
       wants = [ "podman-redroid.service" ];
       wantedBy = [ "multi-user.target" ];
-      partOf = [ "podman-redroid.service" ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;

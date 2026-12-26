@@ -1,11 +1,16 @@
 { pkgs }:
 
+# pkgs is the target (aarch64) set. The NDK toolchain only runs on x86_64, so
+# the build itself is instantiated from a native nixpkgs; the outputs are
+# aarch64 Android libraries that get bind-mounted into the container.
 let
-  ndkBundle = pkgs.androidenv.androidPkgs.ndk-bundle;
+  buildPkgs = import pkgs.path { system = "x86_64-linux"; config = pkgs.config; overlays = [ ]; };
+
+  ndkBundle = buildPkgs.androidenv.androidPkgs.ndk-bundle;
   ndk = "${ndkBundle}/libexec/android-sdk/ndk-bundle";
   tc = "${ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin";
   api = "34";
-  cross = pkgs.writeText "android-aarch64-cross.txt" ''
+  cross = buildPkgs.writeText "android-aarch64-cross.txt" ''
     [binaries]
     c = '${tc}/aarch64-linux-android${api}-clang'
     cpp = '${tc}/aarch64-linux-android${api}-clang++'
@@ -23,21 +28,19 @@ let
     c_link_args = ['-Wl,-rpath,$ORIGIN', '-Wl,-rpath,$ORIGIN/../dri', '-Wl,-rpath,$ORIGIN/../egl']
     cpp_link_args = ['-Wl,-rpath,$ORIGIN', '-Wl,-rpath,$ORIGIN/../dri', '-Wl,-rpath,$ORIGIN/../egl']
   '';
-  libdrm = pkgs.stdenvNoCC.mkDerivation {
+
+  libdrm = buildPkgs.stdenvNoCC.mkDerivation {
     pname = "libdrm-android-aarch64";
-    version = pkgs.libdrm.version;
-    src = pkgs.libdrm.src;
+    version = buildPkgs.libdrm.version;
+    src = buildPkgs.libdrm.src;
     nativeBuildInputs = [
-      pkgs.meson
-      pkgs.ninja
-      pkgs.python3
-      pkgs.pkg-config
-      pkgs.binutils
-      pkgs.patchelf
+      buildPkgs.meson
+      buildPkgs.ninja
+      buildPkgs.python3
+      buildPkgs.pkg-config
+      buildPkgs.binutils
+      buildPkgs.patchelf
     ];
-    # The NDK toolchain is x86_64, so these must build on an x86_64 builder
-    # even though the output is aarch64.
-    meta.platforms = [ "x86_64-linux" ];
     dontUseMesonConfigure = true;
     configurePhase = ''
       runHook preConfigure
@@ -57,26 +60,26 @@ let
       ln -s libdrm.so.2 $out/lib/libdrm.so
     '';
   };
-  mesa = pkgs.stdenvNoCC.mkDerivation {
+
+  mesa = buildPkgs.stdenvNoCC.mkDerivation {
     pname = "mesa-android-aarch64";
-    version = pkgs.mesa.version;
-    src = pkgs.mesa.src;
+    version = buildPkgs.mesa.version;
+    src = buildPkgs.mesa.src;
     nativeBuildInputs = [
-      pkgs.meson
-      pkgs.ninja
-      pkgs.pkg-config
-      pkgs.glslang
-      pkgs.bison
-      pkgs.flex
-      pkgs.binutils
-      pkgs.patchelf
-      (pkgs.python3.withPackages (p: [ p.mako p.pyyaml p.setuptools ]))
+      buildPkgs.meson
+      buildPkgs.ninja
+      buildPkgs.pkg-config
+      buildPkgs.glslang
+      buildPkgs.bison
+      buildPkgs.flex
+      buildPkgs.binutils
+      buildPkgs.patchelf
+      (buildPkgs.python3.withPackages (p: [ p.mako p.pyyaml p.setuptools ]))
     ];
     buildInputs = [ libdrm ];
     postPatch = ''
       patchShebangs .
     '';
-    meta.platforms = [ "x86_64-linux" ];
     dontUseMesonConfigure = true;
     configurePhase = ''
       runHook preConfigure
@@ -103,11 +106,10 @@ let
       find $out -name '*.so*' ! -name '*.symbols' -type f -exec ${tc}/llvm-strip --strip-unneeded {} +
     '';
   };
-  # libgbm dlopens its backend from this directory, which cannot be created
-  # under /vendor (read-only image), so it lives in the /data volume instead.
-  gbmBackend = pkgs.runCommand "mesa-gbm-backend-android-aarch64-${pkgs.mesa.version}" {
-    meta.platforms = [ "x86_64-linux" ];
-  } ''
+
+  # libgbm resolves its backend through a compiled-in directory; /vendor is a
+  # read-only image, so it lives in the /data volume instead.
+  gbmBackend = buildPkgs.runCommand "mesa-gbm-backend-android-aarch64-${buildPkgs.mesa.version}" { } ''
     mkdir -p $out
     cp ${mesa}/dri_gbm.so $out/
   '';

@@ -35,6 +35,9 @@ let
       pkgs.binutils
       pkgs.patchelf
     ];
+    # The NDK toolchain is x86_64, so these must build on an x86_64 builder
+    # even though the output is aarch64.
+    meta.platforms = [ "x86_64-linux" ];
     dontUseMesonConfigure = true;
     configurePhase = ''
       runHook preConfigure
@@ -73,6 +76,7 @@ let
     postPatch = ''
       patchShebangs .
     '';
+    meta.platforms = [ "x86_64-linux" ];
     dontUseMesonConfigure = true;
     configurePhase = ''
       runHook preConfigure
@@ -101,7 +105,9 @@ let
   };
   # libgbm dlopens its backend from this directory, which cannot be created
   # under /vendor (read-only image), so it lives in the /data volume instead.
-  gbmBackend = pkgs.runCommand "mesa-gbm-backend-android-aarch64-${pkgs.mesa.version}" { } ''
+  gbmBackend = pkgs.runCommand "mesa-gbm-backend-android-aarch64-${pkgs.mesa.version}" {
+    meta.platforms = [ "x86_64-linux" ];
+  } ''
     mkdir -p $out
     cp ${mesa}/dri_gbm.so $out/
   '';

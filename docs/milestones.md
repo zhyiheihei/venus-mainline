@@ -945,3 +945,18 @@ boot.img md5 `7b68412cf7b369df580aa8855192b87e`，运行中 FDT md5 `f56f0e7e708
 - 数据面是本仓库管的：`nixos/venus-redroid-spoof.nix` + `madrid18pm.tpl`。模板由本机 `clone-device` 得到我们的 madrid 身份，再覆盖 `GL_VENDOR=Qualcomm`、`GL_RENDERER=Adreno (TM) 660`、`VK_DEVICE_NAME=Adreno (TM) 660`、`MAX_REFRESH_RATE=120`、`RAM_GB=16`、清空 `CUSTOM_PROPS`。`venus-redroid-spoof.service` 在开机后写入模板并给 `venus.redroidSpoof.packages` 里已安装的应用跑 `route set ... --prop-mode mount_ns --gpu-mode safe --fps 120`；2026-12-26 实跑输出 `spoofed com.miHoYo.hkrpg`。
 - 验证（星铁 4.8.0）：`runtime_status.json` 里 `propEff=mount_ns`、`propVerified=84`、`vfsMounted=44/44`；`launch_history.log` 记录 `com.miHoYo.hkrpg|2611FPNFAG|Adreno (TM) 660|16GB`；探针 `probe_events.log` 里 Unity 的读取被逐条捕获：`[GLES] GL_RENDERER => Adreno (TM) 660`、`GL_VENDOR => Qualcomm`、`[AM_MEMINFO] 16GB`、`[DISPLAY_FPS] supportedModes => 120Hz`；`mirageforge_cli audit com.miHoYo.hkrpg` 六项硬指标全 PASS（私有挂载命名空间、0 属性脏页、DLCLOSE 零驻留、宿主 0 污染）。
 - 顺带得到的"这两家到底读什么"的实测清单（星铁进程）：`ro.kernel.qemu`、`ro.hardware.gralloc`、`ro.gfx.driver.0/1`、`ro.gfx.driver_build_time`、`ro.product.vndk.version`、`ro.mediacodec.{min,max}_sample_rate`、`gsm.version.baseband`、`gsm.sim.operator.numeric`、`persist.sys.timezone`、`ro.input.resampling`、`ro.dalvik.vm.isa.arm64`、`dalvik.vm.dexopt.secondary`；native 侧 `_SC_NPROCESSORS=8`、`ActivityManager.getMemoryInfo`、`DisplayInfo.supportedModes`。腾讯系没有装到机器上，只能按同样机制（机型白名单 + GPU 档位）处理，尚未实测。
+
+## M33（2026-12-26）：容器的 Mesa 升到宿主机同版本（26.3.2）
+
+- 背景：reDroid 镜像自带 Mesa 24.0.8（2024-05，`dumpsys SurfaceFlinger` 的 `GLES: freedreno, FD660, OpenGL ES 3.2 Mesa 24.0.8`），之后一年半的 freedreno/a6xx 改动都不在里面。
+- 做法：`nixos/venus-redroid-mesa/` 用 NDK 交叉编出同版本 Mesa（`pkgs.mesa.version`）与 libdrm，模块 `venus-redroid.nix` 把它们作为容器 volume 挂进去：`/vendor/lib64/egl/libEGL_mesa.so`、`libGLESv2_mesa.so`、`/vendor/lib64/hw/vulkan.freedreno.so`、`/vendor/lib64/libgbm.so.1`、`/vendor/lib64/libdrm.so.2`，以及整目录替换 `/vendor/lib64/dri`（我们的 `libgallium_dri.so` + `msm/kgsl/..._dri.so` 符号链接 + `dri_gbm.so` + `libdrm.so.2`）。产物 33MiB（release + strip）。
+- 实测踩到的六个坑（每个都让容器起不来或掉帧）：
+  1. 镜像里的 `libEGL_mesa.so`/`libgbm` 链 `libdrm.so.2`，一开始链的是不带版本号 `libdrm.so` → 用 patchelf 改 SONAME 为 `libdrm.so.2`。
+  2. `libEGL_mesa.so` 需要 `libgallium_dri.so`，但它不在 `/vendor/lib64/egl`；cross file 里加 `-Wl,-rpath,$ORIGIN,$ORIGIN/../dri,$ORIGIN/../egl`。
+  3. `libgbm` 的 backend 目录是编译期写死的，默认写成了 Nix store 路径 → `-Dgbm-backends-path=/vendor/lib64/dri`，并把 `dri_gbm.so` 放进那个目录。
+  4. 曾经把 backend 目录放到 `/data/gbm`（想避开只读的 /vendor）：`gralloc.gbm.so` 立刻 `failed to create gbm device`，SurfaceFlinger 崩溃循环、`sys.boot_completed` 永不为 1，`redroid-poststart` 4 分钟超时、colmena 以 exit 4 报失败。只能整目录替换 `/vendor/lib64/dri`。
+  5. Android 里这库叫 `libgbm.so.1`，Mesa 产出的名字是 `libgbm_mesa.so` → 改名 + `patchelf --set-soname libgbm.so.1`。
+  6. `.so.symbols` 空标记文件会被 `*.so*` 匹配到，`llvm-strip` 直接报 not a valid object file → 排除。
+- 另外两个纯工程坑：meson 默认 `buildtype=debug`（-O0），libgallium 180MB、滑动只有 59.4fps；改 `--buildtype=release -Db_ndebug=true` + strip 后 33MB、104.4fps（Mesa 24 基线 106.55fps）。NDK 工具链是 x86_64 二进制，`meta.platforms` 会让 aarch64 主机拒绝求值、不加则被派到 opi5p 上跑失败 → 改成用 `import pkgs.path { system = "x86_64-linux"; config = pkgs.config; }` 实例化，产物照样进 aarch64 闭包。
+- 验证：部署闭包（含本模块）后 `dumpsys SurfaceFlinger` = `GLES: freedreno, FD660, OpenGL ES 3.2 Mesa 26.3.2`；`screencap` 687KB；星铁 4.8.0 能起（3 个进程）；10 秒滑动 scrcpy 录屏 961 帧 / 98.9fps（中位 8.98ms），星铁后台运行 + 本地直显同开时 836 帧 / 87.4fps，`ffmpeg -xerror` 全片解码 rc=0；`systemctl --failed` 0 项。
+- 证据：`~/.cache/ai-agent/venus-remote/mesa26/`（`m28b.mp4`、`m29.mp4`、`v26.mp4`、`final.mp4` 及 pts）、`apply9/10/11.log`、`/nix/store/5zs4hmgyw27zah1bhg3mq3j3kwx91r3a-mesa-android-aarch64-26.3.2`（手工验证用）。

@@ -487,3 +487,15 @@ profile（readlink -f 含换行）`99778d4a878c56101ecf37c85377e690`、/proc/cmd
 - 假设：不经编解码也能在现有 Cage 显示 Android 并回传触摸。只增加临时客户端，不停止常驻 scrcpy。日志、截图和校验值在 `~/.cache/ai-agent/venus-direct/`：a 目录不可执行、b 缺 ART 环境时断连，c 注入环境后 `DMA-BUF import OK (not mapped)`。
 - e/f：AB24、stride 3072，滑动 243 次导入，242 次视频缓冲释放，最后一帧仍在显示；Cage 截图裁边缩放后相对 Android 截图 SSIM 0.9950。g：evemu 向 stmfts_spi 回放下滑，Wayland 收到 down、32 次 motion、up，焦点变为 NotificationShade。h：旋转 1/3 后逆旋转比对 SSIM 0.9941/0.9941，恢复 lock 0、fixed-to-user-rotation default。定时结束测试进程并清理设备临时文件；未切换常驻服务。
 - fleet 本地覆盖求值并构建启动器 `07id0r0w`，客户端 `2fr38i0d` 与旁路 `9p977m2v` 的二进制 SHA256 相同，Android 包 `ybs8307d`。未验证正式挂载和服务启动。
+
+## M29（2026-12-26）：远程 scrcpy 120fps
+
+| 项 | 值 |
+|---|---|
+| 假设 / 变量 | redroid 源屏 120Hz + SurfaceFlinger 强制 120 渲染 + scrcpy server 以 `VirtualDisplayConfig.setRequestedRefreshRate` 创建 120Hz mirror virtual display，可把远程 scrcpy 从 60fps 提到 120fps |
+| 六件套 | kernel `7zz0w1whi2w9sz2acqfv9h4qsija2msp-linux-venus-aarch64-unknown-linux-gnu-7.3.8`、initrd `jf4xrsqpmk05f1m2d4agsw4i5pcvkis3-initrd-linux-venus-aarch64-unknown-linux-gnu-7.3.8`、venus-boot.img `15hwvp4mxccfwgdihvwk7yxaymxxvdq3-venus-boot.img`（均未变） |
+| 部署 | 临时 fleet2（基于 nixos-config `29be484e3` 副本，venus-mainline 覆盖为 `f3101e8` + 本改动）colmena apply；闭包 `yxhcibcjf41f20f1y6105d9pzrrq76d6-nixos-system-venus-27.05pre1143916.23bf3288d87f`，booted `53xgwjfa79cp2vgv9dgql3y91plj34rk`（无重启） |
+| 设备状态 | `ro.boot.redroid_fps=120`；`settings get system min_refresh_rate/peak_refresh_rate = 120`；`dumpsys SurfaceFlinger` `activeMode=120.00 Hz (120.00 Hz)`；`dumpsys display` `renderFrameRate 120.00001`、`mDisplayModeSpecs primary render (120.0 120.0)`；`venus-redroid-fps` active |
+| 对照 | stock scrcpy-server（mirror virtual display 60Hz）15 秒滑动 884 帧 = 59.86fps，中位帧间隔 16.60ms，p95 21.08ms；`p120.mp4` 用 `tools/scrcpy-server-120.jar` 1705 帧 / 14.74s = 115.6fps，中位 8.33ms，p95 9.34ms，p99 11.86ms，ffmpeg `-xerror -err_detect explode` rc=0 |
+| 结论 | 端到端编码帧率从 60fps 提升到约 115.6fps（120Hz 节拍）；server 需 scrcpy 5.0.1 匹配；客户端显示需 ≥120Hz；无法在此环境测 GUI 端到端延迟 |
+| 证据 | `~/.cache/ai-agent/venus-remote/120run/`（`video.mp4`、`p120.mp4`、`wrapper.mp4`、`pts.csv`、`p120-pts.csv`、`p120.log`、`wrapper.log`、`br-*.mp4`）、`~/.cache/ai-agent/venus-remote/fleet2-build.log`、`apply-120.log` |

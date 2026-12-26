@@ -42,7 +42,7 @@ in
       };
       script = let
         podman = "${pkgs.podman}/bin/podman";
-        template = pkgs.writeText "${templateId}.tpl" (builtins.readFile ./madrid18pm.tpl);
+        template = pkgs.writeText "${templateId}.tpl" (builtins.readFile ./venus-redroid-spoof/madrid18pm.tpl);
       in ''
         for _ in $(seq 1 180); do
           if [ "$(${podman} exec redroid getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then

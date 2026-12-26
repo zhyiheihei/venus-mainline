@@ -501,3 +501,15 @@ profile（readlink -f 含换行）`99778d4a878c56101ecf37c85377e690`、/proc/cmd
 | 本地直显并存对照 | 同一 15 秒滑动在 `venus-direct` 本地直显同时运行下：`real120.mp4` 1579 帧 / 14.81s = 106.55fps，中位 8.50ms，p95 16.23ms，p99 17.13ms，ffmpeg `-xerror -err_detect explode` rc=0；scrcpy virtual display `fps=120.00001`，display 0 `renderFrameRate=120.00001` / `activeMode=120.00 Hz` |
 | 结论 | 端到端编码帧率从 60fps 提升到约 105-116fps（120Hz 节拍，取决于本地直显是否同时运行）；server 需 scrcpy 5.0.1 匹配；客户端显示需 ≥120Hz；无法在此环境测 GUI 端到端延迟；本地直显面板/触摸待用户实机确认 |
 | 证据 | `~/.cache/ai-agent/venus-remote/120run/`（`video.mp4`、`p120.mp4`、`wrapper.mp4`、`pts.csv`、`p120-pts.csv`、`p120.log`、`wrapper.log`、`br-*.mp4`）、`~/.cache/ai-agent/venus-remote/realrun/`（`real120.mp4`、`real120-pts.csv`、`real120.log`、`dumpsys-during2.txt`）、`~/.cache/ai-agent/venus-remote/fleet2-build.log`、`apply-120.log`、`apply-real-0c261ef.log` |
+
+## M30 前置（2026-12-26）：reDroid 编码链路分段计时
+
+| 项 | 值 |
+|---|---|
+| 假设 / 变量 | `DmaInput` 的 RGBA→NV12 GPU 转换或 V4L2 队列深度是 120fps 下的延迟/吞吐瓶颈；在 `libv4l2_codec2_components.so` 里插桩计时即可定位 |
+| 方法 | 在 `~/.cache/ai-agent/venus-dma/p2src` 复制 components 源码，加 `P2Timing.h`（`CLOCK_MONOTONIC` 打点 + 完成时一行 `ALOGI("P2T ...")`），对 `queueTask`、`DmaInput::convert`（进/提交/GPU 完成）、`queueDMABuf`、`onInputBufferDone`、`onOutputBufferDone`、`reportWork` 打点。按 `compile-components14-ndebug.sh` 派生编译脚本（补 `-I libglvnd/EGL+GLES3`、`-I sylogging14/liblog`、`-I p2src/include`、`-I aosp14-extra/aosp14-shim`），用 `link-v4l2-a14.py` 同款链接（`--as-needed` + EGL/GLESv3 no-as-needed，NEEDED 与板包一致；**不能**链 `libcodec2_soft_common.so`，镜像无此库会 CANNOT LINK）。产物 sha256 `adac0256c67219a9de7a3eef18c94a68a9a4f8ce096e4c88ed5490d8ecf47ae8`；经 `nsenter -t <pid> -m -- mount --bind /data/local/tmp/p2/... /vendor/lib64/...` 热挂，`setprop ctl.restart android-hardware-media-c2-v4l2-hal-1-0` 重载。测完 `ctl.stop` → `umount` → `ctl.start`，读回 sha256 恢复为板包 `05dc4c2b…`，无 CANNOT LINK，编码正常 |
+| 单帧分段（1481 帧，本地直显同开） | `queue→conv 起` med 0.21ms；**GPU 转换 0.83ms**（其中 `glDispatchCompute`→`glFinish` 完成 0.75ms，提交前准备 0.07ms）；`conv→QBUF` 0.10ms；`QBUF→inputDone` 1.24ms；`inputDone→outputDone` 0.24ms；`outputDone→report` 0.005ms；**HAL 合计 q→rp 3.34ms**（p95 7.13，p99 10.51） |
+| 与帧节拍对比 | 帧时间戳间隔 med 8.55ms（117Hz）；`latch→queue` med 1.72ms（mean 4.87，p95 11.19）；`latch→report` med 7.30ms。即 HAL 只占一帧预算的 ~40%，且总延迟不到一帧 |
+| 占用 | 转换累计 110ms/s、HAL 合计 391ms/s（单 task runner 线程，约 39% 占用），未饱和。同轮 scrcpy `p2.mp4` 1481 帧 / 14.71s = 100.6fps，帧间隔中位 8.55ms，ffmpeg `-xerror` 解码 rc=0（插桩日志有少量开销，基线 106.55fps） |
+| 结论 | 瓶颈不在 HAL：GPU 转换仅 0.83ms、整条编码路径 3.3ms，继续压 P2 最多回收约 1ms（约 1/8 帧）；真正的抖动来自上游（SurfaceFlinger 虚拟显示 + scrcpy ImageReader 投递，49% 的帧间隔 >11ms）与网络/客户端。要再降延迟应改投递路径或客户端，而不是继续优化转换 |
+| 证据 | `~/.cache/ai-agent/venus-remote/p2meas/`（`p2t.log`、`p2.mp4`、`p2-pts.csv`、`p2-scrcpy.log`、`post.mp4`）、`~/.cache/ai-agent/venus-dma/p2src/`、`p2compile3.sh`、`p2lib/` |

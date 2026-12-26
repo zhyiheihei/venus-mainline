@@ -969,3 +969,11 @@ boot.img md5 `7b68412cf7b369df580aa8855192b87e`，运行中 FDT md5 `f56f0e7e708
 - 性能：10 秒滑动 scrcpy 录屏 961 帧 / 98.9fps（中位 8.98ms，仅本地直显）；星铁后台 + 本地直显同开 836 帧 / 87.4fps（中位 9.83ms）；`ffmpeg -xerror` 全片解码 rc=0。
 - 清理：设备上 `/nix/persistent/var/lib/redroid/local/tmp` 的实验残渣（`mesa26..29`、`shot*.png`、`s24/s29/s30`、`v.png`）已删，776M → 2.5M；MirageForge 探针已关（`META:ENABLE_PROBE=0`）。
 - 后续改动要动内核/DTB/initrd 或换机型时，以本节作为回退参照。
+
+## M34（2026-12-27）：dragon-q8b 共用同一套 reDroid 配置
+
+- 新增 `nixosModules.reDroid`（= `venus-redroid.nix` + `venus-redroid-spoof.nix`，不含内核/DTS/面板），只依赖 `lantian.redroid`，任何 Adreno 板子都能用；`nixosModules.venus` 仍然包含全部 venus 硬件。
+- nixos-config 的 `hosts/dragon-q8b`（Radxa Dragon Q8B，SC8280XP，Adreno 690）：加 `inputs.venus-mainline.nixosModules.reDroid` 与 `lantian.redroid.hardwareDir = inputs.venus-mainline + "/nixos/venus-redroid-hw"`，于是容器 cmd（720×1280@120）、Mesa 26.3.2 挂载、机型伪装 props、MirageForge 模板/路由都与 venus 相同。
+- 部署：`colmena apply --on dragon-q8b` 成功（闭包 `0s7r8xx9z0dfc2745lc3d4nmpxx927by`）。设备上 `/dev/video0`、`/dev/video1`、`/dev/dma_heap` 本来就存在，卷挂载不需要改。MirageForge 1.4.0 用同样的 `magisk --install-module` 装好（`zygisk=1`），`venus-redroid-spoof` 写入 `madrid18pm.tpl` 并 active；该机没装游戏，`routes.db` 为空。
+- 验证（dragon-q8b）：`GLES: freedreno, FD690, OpenGL ES 3.2 Mesa 26.3.2`（原为 Mesa 24.0.8）、`activeMode=120.00 Hz`、`ro.product.model=2611FPNFAG`、`ro.soc.model=SM8975`、`ro.boot.redroid_fps=120`、`screencap` 正常（61-101KB）、adb 经 `adb_keys` 授权可用、`systemctl --failed` 0；venus 同 rev 重新部署（闭包 `xmbk8fv0blcdijlnzmall4lhfrw23wmz`），Mesa 26.3.2 保持。
+- 未解决：q8b 上 scrcpy 流只有 ~10fps（帧间隔恒 100ms，SF 自己报 `refresh-rate 120.00 Hz`），venus 同配置是 ~99fps。q8b 没有本地显示消费者，怀疑是该板 SF 没有 vblank 源、按 100ms 定时器出帧；未继续深挖，记为遗留。另注：该板 system_server 每次启动会 `fs_prepare_dir failed on /mnt/user/0: Read-only file system` 崩一次再自愈（镜像里 `/data/mnt` 不存在），与本次改动无关。

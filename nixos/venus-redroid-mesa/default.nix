@@ -94,7 +94,7 @@ let
         -Dandroid-stub=true -Dandroid-libbacktrace=disabled -Dandroid-libperfetto=disabled \
         -Dandroid-strict=false -Dtools= \
         -Dvideo-codecs= -Dgallium-va=disabled -Dspirv-tools=disabled \
-        -Dgbm-backends-path=/data/gbm
+        -Dgbm-backends-path=/vendor/lib64/dri
       runHook postConfigure
     '';
     buildPhase = "ninja -C build";
@@ -107,11 +107,16 @@ let
     '';
   };
 
-  # libgbm resolves its backend through a compiled-in directory; /vendor is a
-  # read-only image, so it lives in the /data volume instead.
-  gbmBackend = buildPkgs.runCommand "mesa-gbm-backend-android-aarch64-${buildPkgs.mesa.version}" { } ''
+  # Mesa resolves the DRI driver and the libgbm backend through
+  # /vendor/lib64/dri, a read-only image directory, so this directory replaces
+  # it wholesale: our drivers, the backend module and the libdrm they link.
+  dri = buildPkgs.runCommand "mesa-dri-android-aarch64-${buildPkgs.mesa.version}" { } ''
     mkdir -p $out
-    cp ${mesa}/dri_gbm.so $out/
+    cp ${mesa}/libgallium_dri.so ${mesa}/dri_gbm.so $out/
+    cp ${libdrm}/lib/libdrm.so.2 $out/
+    for name in msm kgsl freedreno msm_dpu swrast kms_swrast zink virtio_gpu; do
+      ln -s libgallium_dri.so $out/''${name}_dri.so
+    done
   '';
 in
-{ inherit libdrm mesa gbmBackend; }
+{ inherit dri libdrm mesa; }

@@ -52,9 +52,8 @@ let
     "${mesaAndroid.mesa}/libGLESv2.so:/vendor/lib64/egl/libGLESv2_mesa.so"
     "${mesaAndroid.mesa}/libvulkan_freedreno.so:/vendor/lib64/hw/vulkan.freedreno.so"
     "${mesaAndroid.mesa}/libgbm.so.1:/vendor/lib64/libgbm.so.1"
-    "${mesaAndroid.mesa}/libgallium_dri.so:/vendor/lib64/dri/libgallium_dri.so"
     "${mesaAndroid.libdrm}/lib/libdrm.so.2:/vendor/lib64/libdrm.so.2"
-    "${mesaAndroid.gbmBackend}:/data/gbm"
+    "${mesaAndroid.dri}:/vendor/lib64/dri"
   ];
   propsDir = ./venus-redroid-props;
   propsVolumes = [

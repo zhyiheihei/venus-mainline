@@ -960,3 +960,12 @@ boot.img md5 `7b68412cf7b369df580aa8855192b87e`，运行中 FDT md5 `f56f0e7e708
 - 另外两个纯工程坑：meson 默认 `buildtype=debug`（-O0），libgallium 180MB、滑动只有 59.4fps；改 `--buildtype=release -Db_ndebug=true` + strip 后 33MB、104.4fps（Mesa 24 基线 106.55fps）。NDK 工具链是 x86_64 二进制，`meta.platforms` 会让 aarch64 主机拒绝求值、不加则被派到 opi5p 上跑失败 → 改成用 `import pkgs.path { system = "x86_64-linux"; config = pkgs.config; }` 实例化，产物照样进 aarch64 闭包。
 - 验证：部署闭包（含本模块）后 `dumpsys SurfaceFlinger` = `GLES: freedreno, FD660, OpenGL ES 3.2 Mesa 26.3.2`；`screencap` 687KB；星铁 4.8.0 能起（3 个进程）；10 秒滑动 scrcpy 录屏 961 帧 / 98.9fps（中位 8.98ms），星铁后台运行 + 本地直显同开时 836 帧 / 87.4fps，`ffmpeg -xerror` 全片解码 rc=0；`systemctl --failed` 0 项。
 - 证据：`~/.cache/ai-agent/venus-remote/mesa26/`（`m28b.mp4`、`m29.mp4`、`v26.mp4`、`final.mp4` 及 pts）、`apply9/10/11.log`、`/nix/store/5zs4hmgyw27zah1bhg3mq3j3kwx91r3a-mesa-android-aarch64-26.3.2`（手工验证用）。
+
+## 定板（2026-12-26）：以 M33 这版为基线
+
+- 基线：`origin/main` = `61cffb9`；nixos-config lock 指向同一 rev（lock 提交未推送 master）；部署闭包 `ssj7ixls9ydlmwhm1s09dlj0c87kgafy-nixos-system-venus-27.05pre1143916.23bf3288d87f`，`current-system` = 该闭包，`booted-system` 仍 `53xgwjfa…`（内核/initrd/boot.img 未变，没有重启）。
+- 单元：`systemctl --failed` 0；`podman-redroid`、`cage-tty1`、`venus-powerkey`、`venus-redroid-fps`、`venus-redroid-spoof`、`redroid-poststart` 全 active。
+- 容器：`GLES: freedreno, FD660, OpenGL ES 3.2 Mesa 26.3.2`；`ro.product.model=2611FPNFAG`、`ro.soc.model=SM8975`；MirageForge 路由 `com.miHoYo.hkrpg → madrid18pm`（Adreno (TM) 850 / 120Hz / 16GB / Adreno 风格 GL_VERSION）。
+- 性能：10 秒滑动 scrcpy 录屏 961 帧 / 98.9fps（中位 8.98ms，仅本地直显）；星铁后台 + 本地直显同开 836 帧 / 87.4fps（中位 9.83ms）；`ffmpeg -xerror` 全片解码 rc=0。
+- 清理：设备上 `/nix/persistent/var/lib/redroid/local/tmp` 的实验残渣（`mesa26..29`、`shot*.png`、`s24/s29/s30`、`v.png`）已删，776M → 2.5M；MirageForge 探针已关（`META:ENABLE_PROBE=0`）。
+- 后续改动要动内核/DTB/initrd 或换机型时，以本节作为回退参照。

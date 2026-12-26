@@ -62,6 +62,15 @@
         packages.x86_64-linux.venus-vaapi-driver = androidPkgs.callPackage ./nixos/venus-vaapi-driver.nix { };
         packages.x86_64-linux.venus-direct-android = venusDirectAndroid;
         packages.aarch64-linux.venus-direct = venusHostPkgs.callPackage ./nixos/venus-direct { };
+        # The reDroid layer is board independent: it keys off lantian.redroid and
+        # works on any Adreno device that runs the v4l2 Codec2 HAL.
+        nixosModules.reDroid = {
+          imports = [
+            ./nixos/venus-redroid.nix
+            ./nixos/venus-redroid-spoof.nix
+          ];
+          venus.redroidSpoof.enable = true;
+        };
         nixosModules.venus = {
           _module.args.venusDirectAndroid = venusDirectAndroid;
           imports = [

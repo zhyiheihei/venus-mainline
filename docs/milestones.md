@@ -963,7 +963,7 @@ boot.img md5 `7b68412cf7b369df580aa8855192b87e`，运行中 FDT md5 `f56f0e7e708
 
 ## 定板（2026-12-26）：以 M33 这版为基线
 
-- 基线：`origin/main` = `61cffb9`；nixos-config lock 指向同一 rev（lock 提交未推送 master）；部署闭包 `ssj7ixls9ydlmwhm1s09dlj0c87kgafy-nixos-system-venus-27.05pre1143916.23bf3288d87f`，`current-system` = 该闭包，`booted-system` 仍 `53xgwjfa…`（内核/initrd/boot.img 未变，没有重启）。
+- 基线：代码 rev `61cffb9`（其后只有文档提交）；nixos-config lock 指向该 rev（lock 提交未推送 master）；部署闭包 `ssj7ixls9ydlmwhm1s09dlj0c87kgafy-nixos-system-venus-27.05pre1143916.23bf3288d87f`，`current-system` = 该闭包，`booted-system` 仍 `53xgwjfa…`（内核/initrd/boot.img 未变，没有重启）。
 - 单元：`systemctl --failed` 0；`podman-redroid`、`cage-tty1`、`venus-powerkey`、`venus-redroid-fps`、`venus-redroid-spoof`、`redroid-poststart` 全 active。
 - 容器：`GLES: freedreno, FD660, OpenGL ES 3.2 Mesa 26.3.2`；`ro.product.model=2611FPNFAG`、`ro.soc.model=SM8975`；MirageForge 路由 `com.miHoYo.hkrpg → madrid18pm`（Adreno (TM) 850 / 120Hz / 16GB / Adreno 风格 GL_VERSION）。
 - 性能：10 秒滑动 scrcpy 录屏 961 帧 / 98.9fps（中位 8.98ms，仅本地直显）；星铁后台 + 本地直显同开 836 帧 / 87.4fps（中位 9.83ms）；`ffmpeg -xerror` 全片解码 rc=0。
